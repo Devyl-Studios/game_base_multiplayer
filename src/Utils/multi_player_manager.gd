@@ -26,13 +26,13 @@ func _ready():
 
 
 
-func _spawn_player_unit(p_id):
+func _spawn_player_unit(p_id, pos : Vector3 = Vector3.ZERO):
 	# Ensure we fetch the spawner if we don't have it yet
 	if unit_spawner == null:
 		unit_spawner = get_tree().root.find_child("UnitSpawner", true, false)
 	
 	if unit_spawner:
-		var spawn_data = {"peer_id": p_id, "position": Vector3.ZERO}
+		var spawn_data = {"peer_id": p_id, "position": pos}
 		unit_spawner.spawn(spawn_data)
 	else:
 		printerr("CRITICAL: UnitSpawner not found in scene tree!")
@@ -44,13 +44,6 @@ func _unhandled_input(_event) -> void:
 		join_game("127.0.0.1") # Connect to yourself
 
 
-#func host_game():
-	#var peer = ENetMultiplayerPeer.new()
-	#peer.create_server(PORT, MAX_PLAYERS)
-	#multiplayer.multiplayer_peer = peer
-	## The server also counts as a player (ID 1)
-	#_spawn_player_unit(1)
-
 func host_game():
 	var peer = ENetMultiplayerPeer.new()
 	peer.create_server(PORT, MAX_PLAYERS)
@@ -59,28 +52,14 @@ func host_game():
 	
 	# Even here, give the scene one frame to settle so find_child works
 	await get_tree().process_frame 
-	_spawn_player_unit(1) 
+	# Spawn 5 units at different positions
+	_spawn_player_unit(1, Vector3(-4, 2, -4))
 
 
 func join_game(ip: String):
 	var peer = ENetMultiplayerPeer.new()
 	peer.create_client(ip, PORT)
 	multiplayer.multiplayer_peer = peer
-
-#func _on_peer_connected(id):
-	#if multiplayer.is_server():
-		## Only the server should dictate spawning
-		#_spawn_player_unit(id)
-
-#func _on_peer_connected(id):
-	#if multiplayer.is_server():
-		## Create a data packet for the spawn_function
-		#var spawn_data = {
-			#"peer_id": id,
-			#"position": Vector3(randf_range(-2, 2), 0, randf_range(-2, 2))
-		#}
-		## This triggers the _custom_spawn function on Server AND Clients
-		#unit_spawner.spawn(spawn_data)
 
 func _on_peer_connected(id):
 	if multiplayer.is_server():
@@ -94,44 +73,93 @@ func _on_peer_connected(id):
 				"peer_id": id,
 				"position": Vector3(randf_range(-2, 2), 2.0, randf_range(-2, 2))
 			}
+			#
+			#var spawn_data1 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 3.0, randf_range(-2, 2))
+			#}
+			#var spawn_data2 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 4.0, randf_range(-2, 2))
+			#}
+			#var spawn_data3 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 2.0, randf_range(-2, 2))
+			#}
+			#
+			#var spawn_data4 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 3.0, randf_range(-2, 2))
+			#}
+			#
+			#var spawn_data5 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 4.0, randf_range(-2, 2))
+			#}
+			#var spawn_data6 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 5.0, randf_range(-2, 2))
+			#}
+			#var spawn_data7 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 6.0, randf_range(-2, 2))
+			#}
+			#var spawn_data8 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 7.0, randf_range(-2, 2))
+			#}
+			#var spawn_data9 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 8.0, randf_range(-2, 2))
+			#}
+			#var spawn_data10 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 9.0, randf_range(-2, 2))
+			#}
+			#var spawn_data11 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 10.0, randf_range(-2, 2))
+			#}
+			#var spawn_data12 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 12.0, randf_range(-2, 2))
+			#}
+			#var spawn_data13 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 13.0, randf_range(-2, 2))
+			#}
+			#var spawn_data14 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 14.0, randf_range(-2, 2))
+			#}
+			#var spawn_data15 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 15.0, randf_range(-2, 2))
+			#}
+			#var spawn_data16 = {
+				#"peer_id": id,
+				#"position": Vector3(randf_range(-2, 2), 16.0, randf_range(-2, 2))
+			#}
 			
 			print(spawn_data)
 			unit_spawner.spawn(spawn_data)
+			#unit_spawner.spawn(spawn_data1)
+			#unit_spawner.spawn(spawn_data2)
+			#unit_spawner.spawn(spawn_data3)
+			#unit_spawner.spawn(spawn_data4)
+			#unit_spawner.spawn(spawn_data5)
+			#unit_spawner.spawn(spawn_data6)
+			#unit_spawner.spawn(spawn_data7)
+			#unit_spawner.spawn(spawn_data8)
+			#unit_spawner.spawn(spawn_data9)
+			#unit_spawner.spawn(spawn_data10)
+			#unit_spawner.spawn(spawn_data11)
+			#unit_spawner.spawn(spawn_data12)
+			#unit_spawner.spawn(spawn_data13)
+			#unit_spawner.spawn(spawn_data14)
+			#unit_spawner.spawn(spawn_data15)
+			#unit_spawner.spawn(spawn_data16)
 
-#func _spawn_player_unit(p_id):
-	#var spawn_pos = Vector3(randf_range(-2, 2), 0, randf_range(-2, 2))
-	## Use the custom spawn function of the MultiplayerSpawner
-	#unit_spawner.spawn({"id": p_id, "pos": spawn_pos})
-
-# --- MOVEMENT LOGIC ---
-
-#@rpc("any_peer", "call_local", "reliable")
-#func request_move(target_pos: Vector3):
-	## Security: Get the ID of the person who sent this RPC
-	#var sender_id = multiplayer.get_remote_sender_id()
-	#
-	## Only the server processes the movement logic
-	#if multiplayer.is_server():
-		#var unit = find_unit_by_owner(sender_id)
-		#if unit:
-			#unit.set_movement_target(target_pos)
-			## No need to RPC back to clients! 
-			## MultiplayerSynchronizer on the unit will sync the transform.
-			
-
-# RPC call for requesting a move incase we move to server authoritative model (highly likely)
-# ServeR-Authoritative
-@rpc("any_peer", "call_local", "reliable")
-func request_move_command(unit_path: NodePath, target_pos: Vector3):
-	var sender_id = multiplayer.get_remote_sender_id()
-	var unit = get_node_or_null(unit_path)
-	
-	# Server validates: Does this sender own this unit?
-	if multiplayer.is_server() and unit:
-		if unit.get_multiplayer_authority() == sender_id:
-			# Set the target on the server's instance of the unit
-			print("Server-Authoritative target_pos:", target_pos)
-			unit.navigation_agent.target_position = target_pos
 
 
 
