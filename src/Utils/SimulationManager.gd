@@ -9,6 +9,13 @@ var units_container: Node3D = null
 func register_units_container(node: Node3D):
 	units_container = node
 	print("SimulationManager: Units container registered successfully!")
+
+
+# Called by the host when a match starts — aligns ticks and clears stale commands on every peer.
+@rpc("authority", "call_local", "reliable")
+func reset_match(server_tick: int) -> void:
+	current_tick = server_tick
+	command_buffer.clear()
 	
 	
 func _ready():
@@ -42,6 +49,8 @@ func apply_command(cmd: Dictionary):
 	var unit = _find_unit(str(cmd.unit_id))
 	if unit:
 		unit.set_movement_target(cmd.target)
+	else:
+		print("SimulationManager: unit not found for id ", cmd.unit_id)
 
 
 func _find_unit(unit_id: String) -> Node:
@@ -58,16 +67,19 @@ func _find_unit(unit_id: String) -> Node:
 
 @rpc("any_peer", "call_local", "reliable")
 func server_receive_command(cmd):
-	if multiplayer.is_server():
-		cmd["tick"] = current_tick + 5
-		broadcast_command.rpc(cmd)
+	# call_local is required so host-issued commands execute on the host too.
+	if not MultiPlayerManager.is_hosting():
+		return
+	cmd["tick"] = current_tick + 5
+	broadcast_command.rpc(cmd)
 
 
 @rpc("authority", "call_remote", "reliable")
 func sync_tick(_peer_id: int, server_tick: int) -> void:
 	current_tick = server_tick
 
-@rpc("call_local", "reliable")
+
+@rpc("authority", "call_local", "reliable")
 func broadcast_command(cmd):
 	var tick = cmd.tick
 	if not command_buffer.has(tick):

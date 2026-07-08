@@ -18,18 +18,31 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -200.0
-offset_top = -180.0
-offset_right = 200.0
-offset_bottom = 180.0
+offset_left = -260.0
+offset_top = -260.0
+offset_right = 260.0
+offset_bottom = 260.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 10
 
 [node name="Title" type="Label" parent="VBoxContainer"]
 layout_mode = 2
 text = "Multiplayer Lobby"
 horizontal_alignment = 1
+
+[node name="UsernameRow" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="UsernameLabel" type="Label" parent="VBoxContainer/UsernameRow"]
+layout_mode = 2
+text = "Username"
+
+[node name="UsernameInput" type="LineEdit" parent="VBoxContainer/UsernameRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "Display name (cosmetic)"
 
 [node name="ConnectionRow" type="HBoxContainer" parent="VBoxContainer"]
 layout_mode = 2
@@ -59,13 +72,26 @@ layout_mode = 2
 size_flags_horizontal = 3
 text = "Join"
 
+[node name="GamesLabel" type="Label" parent="VBoxContainer"]
+layout_mode = 2
+text = "Games on LAN"
+
+[node name="GamesList" type="ItemList" parent="VBoxContainer"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 100)
+allow_reselect = true
+
+[node name="JoinSelectedButton" type="Button" parent="VBoxContainer"]
+layout_mode = 2
+text = "Join Selected Game"
+
 [node name="PlayersLabel" type="Label" parent="VBoxContainer"]
 layout_mode = 2
 text = "Connected Players"
 
 [node name="PlayerList" type="VBoxContainer" parent="VBoxContainer"]
 layout_mode = 2
-custom_minimum_size = Vector2(0, 120)
+custom_minimum_size = Vector2(0, 80)
 
 [node name="StartButton" type="Button" parent="VBoxContainer"]
 layout_mode = 2

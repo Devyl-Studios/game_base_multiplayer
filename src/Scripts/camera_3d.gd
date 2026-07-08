@@ -52,7 +52,8 @@ func _handle_movement(mouse_pos: Vector2):
 			# Plan the move for 2 ticks in the future to account for latency
 			
 			var cmd = {
-				"unit_id": selected_unit.name,
+				# Authority id is stable across all machines (owner_id may not replicate).
+				"unit_id": str(selected_unit.get_multiplayer_authority()),
 				"type": "MOVE",
 				"target": result.position
 			}

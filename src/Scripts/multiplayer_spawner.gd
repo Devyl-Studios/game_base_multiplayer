@@ -7,8 +7,9 @@ func _init():
 func _custom_spawn(data):
 	var unit_scene = preload("res://src/Units/Unit.tscn")
 	var unit = unit_scene.instantiate()
-	
-	# 1. Set Authority first
+
+	# Stable name = peer id so every machine resolves the same unit for commands.
+	unit.name = str(data.peer_id)
 	unit.set_multiplayer_authority(data.peer_id)
 	
 	# 2. Use 'position' instead of 'global_position'
