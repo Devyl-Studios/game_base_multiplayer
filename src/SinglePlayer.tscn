@@ -1,0 +1,31 @@
+[gd_scene load_steps=5 format=3 uid="uid://cyxook4ktp4k0"]
+
+[ext_resource type="Script" uid="uid://b47lnpugamql7" path="res://src/units_container.gd" id="1_units"]
+[ext_resource type="Script" uid="uid://dyvgayp627r4n" path="res://src/Scripts/camera_3d.gd" id="2_camera"]
+[ext_resource type="PackedScene" uid="uid://qoslefpgi73t" path="res://src/Units/Unit.tscn" id="3_unit"]
+
+[sub_resource type="NavigationMesh" id="NavigationMesh_sp"]
+vertices = PackedVector3Array(-10, 1, -14, -10, 1, 14, 10, 1, 14, 10, 1, -14)
+polygons = [PackedInt32Array(3, 2, 0), PackedInt32Array(0, 2, 1)]
+
+[node name="SinglePlayer" type="Node3D"]
+
+[node name="NavigationRegion3D" type="NavigationRegion3D" parent="."]
+navigation_mesh = SubResource("NavigationMesh_sp")
+
+[node name="CSGBox3D" type="CSGBox3D" parent="NavigationRegion3D"]
+use_collision = true
+size = Vector3(21, 1, 29)
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.86602545, 0.5000001, 0, -0.5000001, 0.86602545, 0, 23, 32)
+
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.9659259, 0.25881907, 0, -0.25881907, 0.9659258, 0, 5, 15)
+script = ExtResource("2_camera")
+
+[node name="Units" type="Node3D" parent="."]
+script = ExtResource("1_units")
+
+[node name="Unit" parent="Units" instance=ExtResource("3_unit")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)

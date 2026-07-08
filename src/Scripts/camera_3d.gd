@@ -52,8 +52,7 @@ func _handle_movement(mouse_pos: Vector2):
 			# Plan the move for 2 ticks in the future to account for latency
 			
 			var cmd = {
-				"tick": SimulationManager.current_tick + 5,
-				"unit_id": str(selected_unit.name), # Send the NAME as a STRING
+				"unit_id": selected_unit.name,
 				"type": "MOVE",
 				"target": result.position
 			}

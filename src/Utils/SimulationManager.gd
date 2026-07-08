@@ -36,22 +36,36 @@ func execute_tick(tick_id: int):
 	
 	
 func apply_command(cmd: Dictionary):
-	# Find the unit by its name inside your units container
 	if units_container == null:
 		print("Error: Command received but no units_container registered!")
 		return
-	if units_container:
-		var unit = units_container.get_node_or_null(str(cmd.unit_id))
-		if unit:
-			unit.set_movement_target(cmd.target)
-	
-	
+	var unit = _find_unit(str(cmd.unit_id))
+	if unit:
+		unit.set_movement_target(cmd.target)
+
+
+func _find_unit(unit_id: String) -> Node:
+	var unit = units_container.get_node_or_null(unit_id)
+	if unit:
+		return unit
+	for child in units_container.get_children():
+		if str(child.get("owner_id")) == unit_id:
+			return child
+		if str(child.get_multiplayer_authority()) == unit_id:
+			return child
+	return null
+
+
 @rpc("any_peer", "call_local", "reliable")
 func server_receive_command(cmd):
 	if multiplayer.is_server():
-		# The server broadcasts the command to EVERYONE
-		# This ensures everyone runs it on the same tick
+		cmd["tick"] = current_tick + 5
 		broadcast_command.rpc(cmd)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_tick(_peer_id: int, server_tick: int) -> void:
+	current_tick = server_tick
 
 @rpc("call_local", "reliable")
 func broadcast_command(cmd):

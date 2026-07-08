@@ -1,0 +1,46 @@
+[gd_scene load_steps=2 format=3 uid="uid://dnmkindwqdedd"]
+
+[ext_resource type="Script" uid="uid://ho4kuck1ejdh" path="res://src/menu_1_main.gd" id="1_menu"]
+
+[node name="Menu1Main" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 1.0
+offset_right = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_menu")
+
+[node name="Button" type="Button" parent="."]
+layout_mode = 0
+offset_left = 246.0
+offset_top = 400.0
+offset_right = 449.0
+offset_bottom = 481.0
+text = "single player"
+
+[node name="Button2" type="Button" parent="."]
+layout_mode = 0
+offset_left = 709.0
+offset_top = 400.0
+offset_right = 904.0
+offset_bottom = 486.0
+text = "multiplayer"
+
+[node name="ColorRect" type="ColorRect" parent="."]
+layout_mode = 0
+offset_left = 374.0
+offset_top = 41.0
+offset_right = 828.0
+offset_bottom = 81.0
+color = Color(0.23753911, 0.23753914, 0.23753911, 1)
+
+[node name="RichTextLabel" type="RichTextLabel" parent="."]
+layout_mode = 0
+offset_left = 544.0
+offset_top = 41.0
+offset_right = 705.0
+offset_bottom = 77.0
+text = "DS STRAT"

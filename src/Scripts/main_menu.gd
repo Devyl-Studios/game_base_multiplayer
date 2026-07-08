@@ -9,13 +9,14 @@ func _ready():
 	join_button.pressed.connect(_on_join_pressed)
 
 func _on_host_pressed():
-	MultiPlayerManager.host_game()
-	# Switch to your game scene
 	get_tree().change_scene_to_file("res://src/Main.tscn")
+	await get_tree().process_frame
+	MultiPlayerManager.host_game()
 
 func _on_join_pressed():
 	var ip = ip_input.text.strip_edges()
 	if ip == "":
 		ip = "127.0.0.1" # default to localhost
-	MultiPlayerManager.join_game(ip)
 	get_tree().change_scene_to_file("res://src/Main.tscn")
+	await get_tree().process_frame
+	MultiPlayerManager.join_game(ip)
