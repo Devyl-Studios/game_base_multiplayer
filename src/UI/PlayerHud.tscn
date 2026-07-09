@@ -1,0 +1,177 @@
+[gd_scene load_steps=4 format=3 uid="uid://bqplayerhudscene"]
+
+[ext_resource type="Script" path="res://src/UI/hud.gd" id="1_hud"]
+[ext_resource type="Script" path="res://src/UI/minimap.gd" id="2_minimap"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+bg_color = Color(0.08, 0.08, 0.1, 0.88)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.72, 0.62, 0.32, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[node name="PlayerHud" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("1_hud")
+
+[node name="BottomBar" type="HBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_top = -168.0
+offset_right = -200.0
+offset_bottom = -12.0
+grow_horizontal = 2
+grow_vertical = 0
+theme_override_constants/separation = 12
+mouse_filter = 0
+
+[node name="SelectionPanel" type="PanelContainer" parent="BottomBar"]
+custom_minimum_size = Vector2(360, 140)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="Margin" type="MarginContainer" parent="BottomBar/SelectionPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 12
+theme_override_constants/margin_bottom = 10
+
+[node name="VBox" type="VBoxContainer" parent="BottomBar/SelectionPanel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="EmptyHint" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox"]
+layout_mode = 2
+text = "Select a unit"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="NameRow" type="HBoxContainer" parent="BottomBar/SelectionPanel/Margin/VBox"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="UnitName" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/NameRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 18
+text = "Villager"
+
+[node name="OwnerLabel" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/NameRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.35, 0.85, 1.0, 1)
+theme_override_font_sizes/font_size = 14
+text = "You"
+horizontal_alignment = 2
+
+[node name="UnitClass" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/NameRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.72, 0.55, 1)
+text = "Civilian"
+horizontal_alignment = 2
+
+[node name="HealthRow" type="HBoxContainer" parent="BottomBar/SelectionPanel/Margin/VBox"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="HealthBar" type="ProgressBar" parent="BottomBar/SelectionPanel/Margin/VBox/HealthRow"]
+custom_minimum_size = Vector2(0, 18)
+layout_mode = 2
+size_flags_horizontal = 3
+max_value = 40.0
+value = 40.0
+show_percentage = false
+
+[node name="HealthText" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/HealthRow"]
+custom_minimum_size = Vector2(70, 0)
+layout_mode = 2
+text = "40 / 40"
+horizontal_alignment = 2
+
+[node name="StatsBlock" type="VBoxContainer" parent="BottomBar/SelectionPanel/Margin/VBox"]
+visible = false
+layout_mode = 2
+
+[node name="StatsGrid" type="GridContainer" parent="BottomBar/SelectionPanel/Margin/VBox/StatsBlock"]
+layout_mode = 2
+columns = 4
+theme_override_constants/h_separation = 16
+theme_override_constants/v_separation = 4
+
+[node name="AttackLabel" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/StatsBlock/StatsGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.68, 0.55, 1)
+text = "Attack"
+
+[node name="AttackValue" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/StatsBlock/StatsGrid"]
+layout_mode = 2
+text = "3"
+
+[node name="ArmorLabel" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/StatsBlock/StatsGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.68, 0.55, 1)
+text = "Armor"
+
+[node name="ArmorValue" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/StatsBlock/StatsGrid"]
+layout_mode = 2
+text = "0"
+
+[node name="PierceLabel" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/StatsBlock/StatsGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.68, 0.55, 1)
+text = "Pierce"
+
+[node name="PierceValue" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/StatsBlock/StatsGrid"]
+layout_mode = 2
+text = "0"
+
+[node name="RangeLabel" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/StatsBlock/StatsGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.68, 0.55, 1)
+text = "Range"
+
+[node name="RangeValue" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/StatsBlock/StatsGrid"]
+layout_mode = 2
+text = "0"
+
+[node name="MinimapFrame" type="PanelContainer" parent="."]
+clip_contents = true
+custom_minimum_size = Vector2(168, 168)
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -188.0
+offset_top = -188.0
+offset_right = -12.0
+offset_bottom = -12.0
+grow_horizontal = 0
+grow_vertical = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="Minimap" type="Control" parent="MinimapFrame"]
+custom_minimum_size = Vector2(156, 156)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+script = ExtResource("2_minimap")

@@ -54,9 +54,11 @@ func apply_command(cmd: Dictionary):
 
 
 func _find_unit(unit_id: String) -> Node:
+	# Prefer exact node name (e.g. "2_infantry") — peers own multiple units.
 	var unit = units_container.get_node_or_null(unit_id)
 	if unit:
 		return unit
+	# Legacy fallback: old clients sent peer authority as unit_id.
 	for child in units_container.get_children():
 		if str(child.get("owner_id")) == unit_id:
 			return child

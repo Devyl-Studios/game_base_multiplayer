@@ -16,8 +16,11 @@ var unit_spawner: MultiplayerSpawner = null
 var connection_ip: String = "127.0.0.1"
 var connection_port: int = PORT
 var local_username: String = "Player"
+# Plain default — do not call CivilizationCatalog here (member init can run before autoload is ready).
+var local_civilization_id: String = "iron_kingdom"
 
 var player_usernames: Dictionary = {} # peer_id -> display name (cosmetic only)
+var player_civilizations: Dictionary = {} # peer_id -> civ id
 
 # LAN discovery uses a single UDP socket that switches roles:
 #  - Responder (host): bound to DISCOVERY_PORT, answers queries with its game info.
@@ -45,6 +48,7 @@ func _ready():
 	add_child(_discovery_timer)
 
 	local_username = _load_saved_username()
+	local_civilization_id = CivilizationCatalog.DEFAULT_CIV_ID
 
 	if "--server" in OS.get_cmdline_args():
 		call_deferred("host_game")
@@ -81,6 +85,26 @@ func set_local_username(username: String) -> void:
 	_sync_local_username_to_lobby()
 
 
+# Lobby civilization pick — cosmetic/gameplay flavor stored per peer.
+func set_local_civilization(civ_id: String) -> void:
+	if not CivilizationCatalog.is_valid(civ_id):
+		civ_id = CivilizationCatalog.DEFAULT_CIV_ID
+	local_civilization_id = civ_id
+	_sync_local_civilization_to_lobby()
+
+
+func get_civilization_for_peer(peer_id: int) -> String:
+	if player_civilizations.has(peer_id):
+		return str(player_civilizations[peer_id])
+	if multiplayer.multiplayer_peer != null \
+			and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED \
+			and peer_id == multiplayer.get_unique_id():
+		return local_civilization_id
+	if multiplayer.multiplayer_peer == null and peer_id == 1:
+		return local_civilization_id
+	return CivilizationCatalog.DEFAULT_CIV_ID
+
+
 func set_connection_settings(ip: String, port: int) -> void:
 	connection_ip = ip
 	connection_port = port
@@ -113,6 +137,21 @@ func _is_hosting() -> bool:
 # Public helper for UI scripts.
 func is_hosting() -> bool:
 	return _is_hosting()
+
+
+# Cosmetic display name for a peer. Falls back to "Player N" when unknown.
+func get_username_for_peer(peer_id: int) -> String:
+	if player_usernames.has(peer_id):
+		return str(player_usernames[peer_id])
+	# Connected: local peer always uses the local cosmetic name.
+	if multiplayer.multiplayer_peer != null \
+			and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED \
+			and peer_id == multiplayer.get_unique_id():
+		return local_username
+	# Offline / single-player: peer 1 is the local player.
+	if multiplayer.multiplayer_peer == null and peer_id == 1:
+		return local_username
+	return "Player %d" % peer_id
 
 
 func get_discovered_games() -> Array:
@@ -149,6 +188,7 @@ func disconnect_session() -> void:
 		multiplayer.multiplayer_peer = null
 	unit_spawner = null
 	player_usernames.clear()
+	player_civilizations.clear()
 	lobby_roster_updated.emit([])
 	lobby_status_changed.emit("Disconnected")
 	# Keep listening for LAN games if discovery is still active.
@@ -161,6 +201,8 @@ func start_multiplayer_game() -> void:
 	if not _is_hosting():
 		return
 	stop_lobby_discovery()
+	# Push latest cosmetic names again so mid-game HUD look-ups work on all peers.
+	_refresh_lobby_roster()
 	# Start every peer at tick 0 with a clean command buffer.
 	SimulationManager.reset_match.rpc(0)
 	_load_game_scene.rpc()
@@ -175,8 +217,9 @@ func on_main_scene_ready() -> void:
 	if not _is_hosting():
 		return
 	await get_tree().process_frame
+	# Host army is scene-local (units_container); spawn starting sets for every joined peer.
 	for peer_id in multiplayer.get_peers():
-		_spawn_player_unit(peer_id, Vector3(randf_range(-2, 2), 2.0, randf_range(-2, 2)))
+		_spawn_player_units(peer_id, Vector3(randf_range(-3, 3), 2.0, randf_range(-3, 3)))
 
 
 func host_game(port: int = PORT) -> void:
@@ -202,6 +245,7 @@ func _finish_host_game(port: int, attempt: int) -> void:
 		return
 	multiplayer.multiplayer_peer = peer
 	player_usernames[1] = local_username
+	player_civilizations[1] = local_civilization_id
 	print("Server Started")
 	_start_discovery_broadcast(port)
 	_refresh_lobby_roster()
@@ -242,8 +286,28 @@ func register_username(peer_id: int, username: String) -> void:
 	_refresh_lobby_roster()
 
 
+@rpc("any_peer", "call_remote", "reliable")
+func register_civilization(peer_id: int, civ_id: String) -> void:
+	if not _is_hosting():
+		return
+	if not CivilizationCatalog.is_valid(civ_id):
+		civ_id = CivilizationCatalog.DEFAULT_CIV_ID
+	player_civilizations[peer_id] = civ_id
+	_refresh_lobby_roster()
+
+
 @rpc("authority", "call_local", "reliable")
 func sync_lobby_roster(roster: Array) -> void:
+	# Keep local copies of names + civs so HUDs / spawn work on clients too.
+	for entry in roster:
+		var peer_id: int = int(entry.get("peer_id", 0))
+		if peer_id == 0:
+			continue
+		player_usernames[peer_id] = str(entry.get("username", "Player"))
+		var civ_id := str(entry.get("civilization_id", CivilizationCatalog.DEFAULT_CIV_ID))
+		if not CivilizationCatalog.is_valid(civ_id):
+			civ_id = CivilizationCatalog.DEFAULT_CIV_ID
+		player_civilizations[peer_id] = civ_id
 	lobby_roster_updated.emit(roster)
 
 
@@ -257,7 +321,9 @@ func _on_connection_failed() -> void:
 
 
 func _on_connected_to_server() -> void:
+	# Register both cosmetic name and civilization with the host.
 	register_username.rpc_id(1, multiplayer.get_unique_id(), local_username)
+	register_civilization.rpc_id(1, multiplayer.get_unique_id(), local_civilization_id)
 	lobby_status_changed.emit("Connected to host")
 
 
@@ -272,12 +338,14 @@ func _build_roster() -> Array:
 	roster.append({
 		"peer_id": 1,
 		"username": player_usernames.get(1, local_username),
+		"civilization_id": player_civilizations.get(1, local_civilization_id),
 		"is_host": true,
 	})
 	for peer_id in multiplayer.get_peers():
 		roster.append({
 			"peer_id": peer_id,
 			"username": player_usernames.get(peer_id, "Player %d" % peer_id),
+			"civilization_id": player_civilizations.get(peer_id, CivilizationCatalog.DEFAULT_CIV_ID),
 			"is_host": false,
 		})
 	return roster
@@ -294,19 +362,41 @@ func _sync_local_username_to_lobby() -> void:
 		register_username.rpc_id(1, multiplayer.get_unique_id(), local_username)
 
 
+func _sync_local_civilization_to_lobby() -> void:
+	if not _is_peer_connected():
+		return
+	if _is_hosting():
+		player_civilizations[1] = local_civilization_id
+		_refresh_lobby_roster()
+	else:
+		register_civilization.rpc_id(1, multiplayer.get_unique_id(), local_civilization_id)
+
+
 func _is_in_game() -> bool:
 	var scene := get_tree().current_scene
 	return scene != null and scene.scene_file_path == MAIN_SCENE
 
 
-func _spawn_player_unit(p_id, pos: Vector3 = Vector3.ZERO) -> void:
+# Spawn a player's full starting army (villager + infantry, etc.) via MultiplayerSpawner.
+func _spawn_player_units(p_id, pos: Vector3 = Vector3.ZERO) -> void:
 	if unit_spawner == null:
 		unit_spawner = get_tree().root.find_child("MultiplayerSpawner", true, false) as MultiplayerSpawner
-	if unit_spawner:
-		var spawn_data = {"peer_id": p_id, "position": pos}
+	if unit_spawner == null:
+		printerr("CRITICAL: MultiplayerSpawner not found in scene tree!")
+		return
+
+	var civ_id := get_civilization_for_peer(p_id)
+	var starting: Array = CivilizationCatalog.get_starting_units(civ_id)
+	for i in starting.size():
+		var unit_type := str(starting[i])
+		var spawn_data = {
+			"peer_id": p_id,
+			"unit_type": unit_type,
+			"unit_id": "%d_%s" % [p_id, unit_type],
+			"position": pos + Vector3(float(i) * 1.8, 0.0, 0.0),
+			"civ_id": civ_id,
+		}
 		unit_spawner.spawn(spawn_data)
-	else:
-		printerr("CRITICAL: UnitSpawner not found in scene tree!")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -335,35 +425,35 @@ func _on_peer_connected(id: int) -> void:
 		return
 
 	if _is_hosting():
-		if unit_spawner == null:
-			unit_spawner = get_tree().root.find_child("MultiplayerSpawner", true, false) as MultiplayerSpawner
-		if unit_spawner:
-			var spawn_data = {
-				"peer_id": id,
-				"position": Vector3(randf_range(-2, 2), 2.0, randf_range(-2, 2))
-			}
-			unit_spawner.spawn(spawn_data)
+		_spawn_player_units(id, Vector3(randf_range(-3, 3), 2.0, randf_range(-3, 3)))
 
 
 func _on_peer_disconnected(id: int) -> void:
 	print("Player disconnected: ", id)
 	player_usernames.erase(id)
+	player_civilizations.erase(id)
 	_refresh_lobby_roster()
 	lobby_status_changed.emit("Player %d left" % id)
 	if not _is_in_game():
 		return
-	var unit = find_unit_by_owner(id)
-	if unit:
+	# Free every unit owned by the disconnected peer (villager + infantry, …).
+	for unit in find_units_by_owner(id):
 		unit.queue_free()
 
 
 func find_unit_by_owner(owner_id: int) -> Node:
+	var units := find_units_by_owner(owner_id)
+	return units[0] if units.size() > 0 else null
+
+
+func find_units_by_owner(owner_id: int) -> Array:
+	var found: Array = []
 	if SimulationManager.units_container == null:
-		return null
+		return found
 	for unit in SimulationManager.units_container.get_children():
 		if unit.get_multiplayer_authority() == owner_id:
-			return unit
-	return null
+			found.append(unit)
+	return found
 
 
 # --- LAN discovery (query / response) ---

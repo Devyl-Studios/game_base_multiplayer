@@ -1,18 +1,22 @@
 extends Control
 
-# Lobby UI: username, manual IP/port, LAN browser, host/join, and host-only start.
+# Lobby UI: username, civilization pick + details, host/join, LAN browser, start.
 
-@onready var username_input: LineEdit = $VBoxContainer/UsernameRow/UsernameInput
-@onready var ip_input: LineEdit = $VBoxContainer/ConnectionRow/IpInput
-@onready var port_input: LineEdit = $VBoxContainer/ConnectionRow/PortInput
-@onready var host_button: Button = $VBoxContainer/ButtonsRow/HostButton
-@onready var join_button: Button = $VBoxContainer/ButtonsRow/JoinButton
-@onready var games_list: ItemList = $VBoxContainer/GamesList
-@onready var join_selected_button: Button = $VBoxContainer/JoinSelectedButton
-@onready var player_list: VBoxContainer = $VBoxContainer/PlayerList
-@onready var start_button: Button = $VBoxContainer/StartButton
-@onready var status_label: Label = $VBoxContainer/StatusLabel
-@onready var back_button: Button = $VBoxContainer/BackButton
+@onready var username_input: LineEdit = $HBox/VBoxContainer/UsernameRow/UsernameInput
+@onready var civ_option: OptionButton = $HBox/VBoxContainer/CivRow/CivOption
+@onready var civ_details_title: Label = $HBox/CivDetailsPanel/CivDetailsMargin/CivDetailsVBox/CivDetailsTitle
+@onready var civ_details_tagline: Label = $HBox/CivDetailsPanel/CivDetailsMargin/CivDetailsVBox/CivDetailsTagline
+@onready var civ_details_body: RichTextLabel = $HBox/CivDetailsPanel/CivDetailsMargin/CivDetailsVBox/CivDetailsBody
+@onready var ip_input: LineEdit = $HBox/VBoxContainer/ConnectionRow/IpInput
+@onready var port_input: LineEdit = $HBox/VBoxContainer/ConnectionRow/PortInput
+@onready var host_button: Button = $HBox/VBoxContainer/ButtonsRow/HostButton
+@onready var join_button: Button = $HBox/VBoxContainer/ButtonsRow/JoinButton
+@onready var games_list: ItemList = $HBox/VBoxContainer/GamesList
+@onready var join_selected_button: Button = $HBox/VBoxContainer/JoinSelectedButton
+@onready var player_list: VBoxContainer = $HBox/VBoxContainer/PlayerList
+@onready var start_button: Button = $HBox/VBoxContainer/StartButton
+@onready var status_label: Label = $HBox/VBoxContainer/StatusLabel
+@onready var back_button: Button = $HBox/VBoxContainer/BackButton
 
 const MENU_SCENE := "res://src/Menu1_Main.tscn"
 
@@ -20,6 +24,8 @@ const MENU_SCENE := "res://src/Menu1_Main.tscn"
 var _discovered_games: Array = []
 # Prevents text_changed handlers from firing during programmatic field updates.
 var _suppress_field_signals: bool = false
+# OptionButton index -> civ id
+var _civ_ids: Array = []
 
 
 func _ready() -> void:
@@ -30,6 +36,8 @@ func _ready() -> void:
 	start_button.focus_mode = Control.FOCUS_NONE
 	back_button.focus_mode = Control.FOCUS_NONE
 
+	_populate_civilization_options()
+
 	_set_fields_silently({
 		"username": MultiPlayerManager.local_username,
 		"ip": MultiPlayerManager.connection_ip,
@@ -38,6 +46,7 @@ func _ready() -> void:
 
 	username_input.focus_exited.connect(_on_username_focus_exited)
 	username_input.text_submitted.connect(_on_username_submitted)
+	civ_option.item_selected.connect(_on_civ_selected)
 	ip_input.text_changed.connect(_on_connection_fields_changed)
 	port_input.text_changed.connect(_on_connection_fields_changed)
 	host_button.pressed.connect(_on_host_pressed)
@@ -56,6 +65,7 @@ func _ready() -> void:
 	_update_connection_ui()
 	# Show any games already discovered before this scene loaded.
 	_on_discovered_games_updated(MultiPlayerManager.get_discovered_games())
+	_update_civ_details(MultiPlayerManager.local_civilization_id)
 
 
 func _exit_tree() -> void:
@@ -71,6 +81,21 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	var focus := get_viewport().gui_get_focus_owner()
 	if focus is LineEdit:
 		get_viewport().set_input_as_handled()
+
+
+func _populate_civilization_options() -> void:
+	civ_option.clear()
+	_civ_ids.clear()
+	var selected_index := 0
+	var list := CivilizationCatalog.get_sorted_list()
+	for i in list.size():
+		var civ: Dictionary = list[i]
+		var civ_id := str(civ.get("id", ""))
+		_civ_ids.append(civ_id)
+		civ_option.add_item(str(civ.get("name", civ_id)), i)
+		if civ_id == MultiPlayerManager.local_civilization_id:
+			selected_index = i
+	civ_option.select(selected_index)
 
 
 func _set_fields_silently(values: Dictionary) -> void:
@@ -96,6 +121,35 @@ func _on_username_submitted(new_text: String) -> void:
 	username_input.release_focus()
 
 
+func _on_civ_selected(index: int) -> void:
+	if index < 0 or index >= _civ_ids.size():
+		return
+	var civ_id: String = str(_civ_ids[index])
+	MultiPlayerManager.set_local_civilization(civ_id)
+	_update_civ_details(civ_id)
+
+
+func _update_civ_details(civ_id: String) -> void:
+	var civ := CivilizationCatalog.get_civ(civ_id)
+	civ_details_title.text = str(civ.get("name", "Civilization"))
+	civ_details_tagline.text = str(civ.get("tagline", ""))
+	var strengths: Array = civ.get("strengths", [])
+	var weaknesses: Array = civ.get("weaknesses", [])
+	var units: Array = civ.get("starting_units", [])
+	var body := "[b]Overview[/b]\n%s\n\n" % str(civ.get("description", ""))
+	body += "[b]Strengths[/b]\n"
+	for s in strengths:
+		body += "• %s\n" % str(s)
+	body += "\n[b]Weaknesses[/b]\n"
+	for w in weaknesses:
+		body += "• %s\n" % str(w)
+	body += "\n[b]Starting units (dev)[/b]\n"
+	for u in units:
+		body += "• %s\n" % str(u).capitalize()
+	body += "\n[i]Dev kit: each civ starts with a Villager (tool) and Infantry (spear + shield).[/i]"
+	civ_details_body.text = body
+
+
 func _on_connection_fields_changed(_new_text: String) -> void:
 	if _suppress_field_signals:
 		return
@@ -106,6 +160,7 @@ func _on_connection_fields_changed(_new_text: String) -> void:
 func _on_host_pressed() -> void:
 	_apply_connection_settings()
 	MultiPlayerManager.set_local_username(username_input.text)
+	MultiPlayerManager.set_local_civilization(_selected_civ_id())
 	MultiPlayerManager.host_game(_read_port())
 	_update_connection_ui()
 
@@ -113,6 +168,7 @@ func _on_host_pressed() -> void:
 func _on_join_pressed() -> void:
 	_apply_connection_settings()
 	MultiPlayerManager.set_local_username(username_input.text)
+	MultiPlayerManager.set_local_civilization(_selected_civ_id())
 	var ip := ip_input.text.strip_edges()
 	if ip == "":
 		ip = "127.0.0.1"
@@ -144,6 +200,7 @@ func _join_discovered_game(index: int) -> void:
 	})
 	_apply_connection_settings()
 	MultiPlayerManager.set_local_username(username_input.text)
+	MultiPlayerManager.set_local_civilization(_selected_civ_id())
 	MultiPlayerManager.join_game(str(game.get("ip", "127.0.0.1")), int(game.get("port", MultiPlayerManager.PORT)))
 	_update_connection_ui()
 
@@ -172,9 +229,11 @@ func _on_roster_updated(roster: Array) -> void:
 		var label := Label.new()
 		var peer_id: int = int(entry.get("peer_id", 0))
 		var username: String = str(entry.get("username", "Player"))
+		var civ_id: String = str(entry.get("civilization_id", CivilizationCatalog.DEFAULT_CIV_ID))
+		var civ_name := CivilizationCatalog.get_display_name(civ_id)
 		var host_tag := " [Host]" if entry.get("is_host", false) else ""
 		# Username is cosmetic; peer_id is the real system player number.
-		label.text = "%s — Player %d%s" % [username, peer_id, host_tag]
+		label.text = "%s — %s — Player %d%s" % [username, civ_name, peer_id, host_tag]
 		player_list.add_child(label)
 
 
@@ -217,6 +276,13 @@ func _apply_connection_settings() -> void:
 	if ip == "":
 		ip = "127.0.0.1"
 	MultiPlayerManager.set_connection_settings(ip, _read_port())
+
+
+func _selected_civ_id() -> String:
+	var index := civ_option.selected
+	if index < 0 or index >= _civ_ids.size():
+		return CivilizationCatalog.DEFAULT_CIV_ID
+	return str(_civ_ids[index])
 
 
 func _read_port() -> int:

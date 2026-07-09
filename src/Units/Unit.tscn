@@ -1,7 +1,7 @@
 [gd_scene load_steps=6 format=3 uid="uid://qoslefpgi73t"]
 
 [ext_resource type="Script" uid="uid://c07bv46yo0hoy" path="res://src/Units/unit.gd" id="1_5c4v2"]
-[ext_resource type="PackedScene" uid="uid://b5mvhmeu4yd1o" path="res://src/Scenes/city_dwellers_1.tscn" id="2_3oo48"]
+[ext_resource type="PackedScene" uid="uid://d360pgeqlbjhj" path="res://src/assets/Walking.fbx" id="2_3oo48"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_6ap6o"]
 
@@ -31,9 +31,9 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
 mesh = SubResource("CapsuleMesh_oyv71")
 skeleton = NodePath("../..")
 
-[node name="city_dwellers_1" parent="visuals" instance=ExtResource("2_3oo48")]
+[node name="Walking" parent="visuals" instance=ExtResource("2_3oo48")]
+transform = Transform3D(-0.9889747, 0, -0.14808556, 0, 1, 0, 0.14808556, 0, -0.9889747, 0, 0, 0)
 
 [node name="MeshInstance3D2" type="MeshInstance3D" parent="visuals"]
 transform = Transform3D(-0.99996895, -0.007867823, -0.00023186192, 0, 0.029456837, -0.99956596, 0.007871233, -0.999535, -0.029455923, 0, 1.4994662, -0.48869956)
-visible = false
 mesh = SubResource("PrismMesh_6ap6o")
