@@ -27,10 +27,69 @@ var selected_unit: CharacterBody3D = null
 var _rotating: bool = false
 var _last_mouse_pos: Vector2 = Vector2.ZERO
 
+# Villager foundation placement (chosen from the HUD build menu).
+var _placing_building_id: String = ""
+var _placement_ghost: MeshInstance3D = null
+
 
 # Push selection into every PlayerHud in the scene (one HUD per local view).
 func _notify_hud() -> void:
 	get_tree().call_group("player_hud", "set_selected_unit", selected_unit)
+
+
+func begin_building_placement(building_id: String) -> void:
+	if selected_unit == null or not selected_unit.is_multiplayer_authority():
+		return
+	if not selected_unit.has_method("get_buildable_buildings"):
+		return
+	_placing_building_id = building_id
+	_ensure_placement_ghost()
+	print("Placing foundation: ", building_id)
+
+
+func cancel_building_placement() -> void:
+	_placing_building_id = ""
+	_clear_placement_ghost()
+
+
+func _ensure_placement_ghost() -> void:
+	_clear_placement_ghost()
+	var def := BuildingCatalog.get_building(_placing_building_id)
+	if def.is_empty():
+		return
+
+	_placement_ghost = MeshInstance3D.new()
+	var mesh_path := str(def.get("mesh_path", ""))
+	if mesh_path != "" and ResourceLoader.exists(mesh_path):
+		_placement_ghost.mesh = load(mesh_path)
+	_placement_ghost.scale = def.get("scale", Vector3.ONE)
+
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.4, 0.85, 0.45, 0.4)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var texture_path := str(def.get("texture_path", ""))
+	if texture_path != "" and ResourceLoader.exists(texture_path):
+		mat.albedo_texture = load(texture_path)
+	_placement_ghost.material_override = mat
+	get_tree().current_scene.add_child(_placement_ghost)
+
+
+func _clear_placement_ghost() -> void:
+	if _placement_ghost != null and is_instance_valid(_placement_ghost):
+		_placement_ghost.queue_free()
+	_placement_ghost = null
+
+
+func _update_placement_ghost() -> void:
+	if _placement_ghost == null or not is_instance_valid(_placement_ghost):
+		return
+	var result := _get_raycast_result(get_viewport().get_mouse_position())
+	if result.is_empty():
+		_placement_ghost.visible = false
+		return
+	_placement_ghost.visible = true
+	_placement_ghost.global_position = Vector3(result.position.x, 0.5, result.position.z)
 
 
 func _process(delta: float) -> void:
@@ -38,6 +97,8 @@ func _process(delta: float) -> void:
 	if enable_edge_scroll and not _rotating:
 		_handle_edge_scroll(delta)
 	_clamp_height()
+	if _placing_building_id != "":
+		_update_placement_ghost()
 
 
 func _handle_keyboard_pan(delta: float) -> void:
@@ -104,6 +165,12 @@ func _handle_edge_scroll(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Cancel foundation placement with Escape / right-click.
+	if _placing_building_id != "" and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		cancel_building_placement()
+		get_viewport().set_input_as_handled()
+		return
+
 	# Zoom with mouse wheel.
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -122,12 +189,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 
-		# LEFT CLICK: Select a unit
+		# LEFT CLICK: place foundation, or select a unit
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			_handle_selection(event.position)
+			if _placing_building_id != "":
+				_handle_foundation_placement(event.position)
+			else:
+				_handle_selection(event.position)
 
-		# RIGHT CLICK: Move the selected unit
+		# RIGHT CLICK: cancel placement, or move the selected unit
 		if event.button_index == MOUSE_BUTTON_RIGHT:
+			if _placing_building_id != "":
+				cancel_building_placement()
+				get_viewport().set_input_as_handled()
+				return
 			_handle_movement(event.position)
 
 	if event is InputEventMouseButton and not event.pressed:
@@ -180,7 +254,26 @@ func _handle_selection(mouse_pos: Vector2) -> void:
 	else:
 		selected_unit = null
 		print("Deselected")
+	cancel_building_placement()
 	_notify_hud()
+
+
+func _handle_foundation_placement(mouse_pos: Vector2) -> void:
+	if selected_unit == null or not selected_unit.is_multiplayer_authority():
+		cancel_building_placement()
+		return
+	var result = _get_raycast_result(mouse_pos)
+	if result.is_empty():
+		return
+
+	var cmd = {
+		"unit_id": str(selected_unit.name),
+		"type": "PLACE_FOUNDATION",
+		"building_type": _placing_building_id,
+		"target": result.position,
+	}
+	_send_command(cmd)
+	cancel_building_placement()
 
 
 func _handle_movement(mouse_pos: Vector2) -> void:
@@ -188,14 +281,53 @@ func _handle_movement(mouse_pos: Vector2) -> void:
 	if selected_unit == null or not selected_unit.is_multiplayer_authority():
 		return
 	var result = _get_raycast_result(mouse_pos)
-	if not result.is_empty():
-		var cmd = {
-			# Node name is unique per unit (e.g. "1_villager") — peer authority is shared by many units.
+	if result.is_empty():
+		return
+
+	var building := _resolve_building_from_collider(result.collider)
+	if building != null and _can_villager_build_selected(building):
+		_send_command({
 			"unit_id": str(selected_unit.name),
-			"type": "MOVE",
-			"target": result.position
-		}
-		# Send to server
+			"type": "BUILD",
+			"building_id": str(building.name),
+		})
+		return
+
+	var cmd = {
+		# Node name is unique per unit (e.g. "1_villager") — peer authority is shared by many units.
+		"unit_id": str(selected_unit.name),
+		"type": "MOVE",
+		"target": result.position
+	}
+	_send_command(cmd)
+
+
+func _can_villager_build_selected(building: Node) -> bool:
+	if selected_unit == null or building == null:
+		return false
+	if str(selected_unit.unit_type) != "villager":
+		return false
+	if bool(building.is_complete):
+		return false
+
+	var owner_peer := int(selected_unit.owner_id) if int(selected_unit.owner_id) != 0 else selected_unit.get_multiplayer_authority()
+	return int(building.owner_id) == owner_peer
+
+
+func _resolve_building_from_collider(collider: Object) -> Node:
+	var node := collider as Node
+	while node != null:
+		if node.is_in_group("buildings"):
+			return node
+		node = node.get_parent()
+	return null
+
+
+# Routes through RPC when networked; calls locally when offline.
+func _send_command(cmd: Dictionary) -> void:
+	if multiplayer.multiplayer_peer == null:
+		SimulationManager.server_receive_command(cmd)
+	else:
 		SimulationManager.server_receive_command.rpc(cmd)
 
 
@@ -210,6 +342,5 @@ func _get_raycast_result(mouse_pos: Vector2) -> Dictionary:
 
 	# Return the whole dict so we can see WHAT we hit, not just WHERE
 	if result:
-		print("Result: ", result.position, "  Unit: ", selected_unit)
 		return result
 	return {}

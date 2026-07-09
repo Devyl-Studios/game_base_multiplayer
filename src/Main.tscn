@@ -1,10 +1,11 @@
-[gd_scene load_steps=7 format=3 uid="uid://cf4ypyvw45qlw"]
+[gd_scene load_steps=8 format=3 uid="uid://cf4ypyvw45qlw"]
 
 [ext_resource type="Script" uid="uid://b47lnpugamql7" path="res://src/units_container.gd" id="2_5qjmp"]
 [ext_resource type="Script" uid="uid://dyvgayp627r4n" path="res://src/Scripts/camera_3d.gd" id="2_hk4rc"]
 [ext_resource type="Script" uid="uid://paqp0m0xiqih" path="res://src/Scripts/multiplayer_spawner.gd" id="3_chrbn"]
 [ext_resource type="PackedScene" uid="uid://qoslefpgi73t" path="res://src/Units/Unit.tscn" id="4_vjwby"]
 [ext_resource type="PackedScene" uid="uid://bqplayerhudscene" path="res://src/UI/PlayerHud.tscn" id="5_hud"]
+[ext_resource type="Script" path="res://src/buildings_container.gd" id="6_buildings"]
 
 [sub_resource type="NavigationMesh" id="NavigationMesh_4gxt3"]
 vertices = PackedVector3Array(-10, 1, -14, -10, 1, 14, 10, 1, 14, 10, 1, -14)
@@ -32,6 +33,9 @@ script = ExtResource("2_5qjmp")
 
 [node name="Unit" parent="Units" instance=ExtResource("4_vjwby")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+
+[node name="Buildings" type="Node3D" parent="."]
+script = ExtResource("6_buildings")
 
 [node name="MultiplayerSpawner" type="MultiplayerSpawner" parent="."]
 _spawnable_scenes = PackedStringArray("uid://qoslefpgi73t")

@@ -17,6 +17,7 @@ const CIVILIZATIONS := {
 		"strengths": ["Balanced economy", "Straightforward army"],
 		"weaknesses": ["No specialty bonuses yet"],
 		"starting_units": ["villager", "infantry"],
+		"unique_buildings": [],
 		"accent": Color(0.55, 0.55, 0.62),
 	},
 	"sunward_clans": {
@@ -27,6 +28,7 @@ const CIVILIZATIONS := {
 		"strengths": ["Mobility focus (planned)", "Early map control (planned)"],
 		"weaknesses": ["Fragile late-game identity (WIP)"],
 		"starting_units": ["villager", "infantry"],
+		"unique_buildings": [],
 		"accent": Color(0.9, 0.65, 0.25),
 	},
 	"verdant_concord": {
@@ -37,6 +39,7 @@ const CIVILIZATIONS := {
 		"strengths": ["Resource focus (planned)", "Sustain bonuses (planned)"],
 		"weaknesses": ["Military tech lag (planned)"],
 		"starting_units": ["villager", "infantry"],
+		"unique_buildings": [],
 		"accent": Color(0.35, 0.7, 0.4),
 	},
 }
@@ -73,6 +76,29 @@ func get_sorted_list() -> Array:
 func get_starting_units(civ_id: String) -> Array:
 	var civ := get_civ(civ_id)
 	return civ.get("starting_units", [UNIT_VILLAGER, UNIT_INFANTRY])
+
+
+# Building IDs this civilization may construct: common list first, then civ uniques.
+func get_available_building_ids(civ_id: String) -> Array:
+	var civ := get_civ(civ_id)
+	var ordered: Array = []
+	var seen: Dictionary = {}
+
+	for building_id in BuildingCatalog.get_common_building_ids():
+		var key := str(building_id)
+		if seen.has(key):
+			continue
+		seen[key] = true
+		ordered.append(key)
+
+	for building_id in civ.get("unique_buildings", []):
+		var key := str(building_id)
+		if seen.has(key):
+			continue
+		seen[key] = true
+		ordered.append(key)
+
+	return ordered
 
 
 # Stats for a specific unit type under a civilization (dev placeholders).

@@ -42,6 +42,11 @@ var _walk_anim_name: String = ""
 var _is_playing_walk: bool = false
 const WALK_ANIM_SPEED_THRESHOLD := 0.15
 
+# Active construction job — villager walks to the foundation and finishes on touch.
+var _build_target: Node3D = null
+const BUILD_TOUCH_DISTANCE := 1.5
+const BUILD_REACQUIRE_DISTANCE := 5.0
+
 
 func _ready():
 	# Add unit to the "units" group so SimulationManager can call deterministic_update on it
@@ -174,9 +179,107 @@ func deterministic_update(tick_delta: float):
 	# 5. Visual-only walk cycle (local; driven by synced movement state)
 	_update_walk_animation()
 
+	# 6. Finish construction when close enough to the foundation.
+	_try_complete_build()
+
 
 func set_movement_target(target: Vector3):
+	# Re-link construction if the move order is aimed at an owned unfinished foundation.
+	if unit_type == UNIT_TYPE_VILLAGER:
+		var nearby := _find_incomplete_foundation_near(target, BUILD_REACQUIRE_DISTANCE)
+		if nearby != null:
+			assign_build_task(nearby)
+			return
+
+	_build_target = null
 	nav_agent.target_position = target
+
+
+# Ordered by the simulation after a foundation is placed.
+func assign_build_task(building: Node3D) -> void:
+	_build_target = building
+	if building != null and is_instance_valid(building):
+		if building.has_method("get_approach_position"):
+			nav_agent.target_position = building.get_approach_position(global_position)
+		else:
+			nav_agent.target_position = building.global_position
+
+
+func _get_unit_owner_peer() -> int:
+	if owner_id != 0:
+		return owner_id
+	return get_multiplayer_authority()
+
+
+func _is_owned_incomplete_foundation(building: Node) -> bool:
+	if building == null or not is_instance_valid(building):
+		return false
+	if not ("is_complete" in building) or bool(building.is_complete):
+		return false
+	if not ("owner_id" in building):
+		return false
+	return int(building.owner_id) == _get_unit_owner_peer()
+
+
+func _distance_to_building_edge(building: Node3D, world_pos: Vector3) -> float:
+	var to_center: Vector3 = building.global_position - world_pos
+	to_center.y = 0.0
+	var radius := 0.0
+	if building.has_method("get_horizontal_radius"):
+		radius = building.get_horizontal_radius()
+	return maxf(0.0, to_center.length() - radius)
+
+
+func _find_incomplete_foundation_near(world_pos: Vector3, max_distance: float) -> Node3D:
+	var best: Node3D = null
+	var best_dist := max_distance + 1.0
+	var best_name := ""
+
+	for node in get_tree().get_nodes_in_group("buildings"):
+		if not node is Node3D:
+			continue
+		var building_node := node as Node3D
+		if not _is_owned_incomplete_foundation(building_node):
+			continue
+		var dist: float = _distance_to_building_edge(building_node, world_pos)
+		if dist > max_distance:
+			continue
+		var node_name := str(building_node.name)
+		if dist < best_dist or (is_equal_approx(dist, best_dist) and (best == null or node_name < best_name)):
+			best = building_node
+			best_dist = dist
+			best_name = node_name
+
+	return best
+
+
+func _try_complete_build() -> void:
+	if unit_type != UNIT_TYPE_VILLAGER:
+		return
+
+	var building := _build_target
+	if building == null or not is_instance_valid(building) or not _is_owned_incomplete_foundation(building):
+		# No active job — still finish if we walked into range of an owned foundation.
+		building = _find_incomplete_foundation_near(global_position, BUILD_TOUCH_DISTANCE)
+		_build_target = building
+
+	if building == null or not is_instance_valid(building):
+		_build_target = null
+		return
+	if not _is_owned_incomplete_foundation(building):
+		_build_target = null
+		return
+
+	var to_building := building.global_position - global_position
+	to_building.y = 0.0
+	var dist_to_edge := _distance_to_building_edge(building, global_position)
+	if dist_to_edge > BUILD_TOUCH_DISTANCE:
+		return
+
+	if building.has_method("complete_construction"):
+		building.complete_construction()
+	_build_target = null
+	nav_agent.target_position = global_position
 
 
 # Damage helper so combat systems and HUD stay in sync.
@@ -206,7 +309,15 @@ func get_vitals() -> Dictionary:
 		"civilization_id": civilization_id,
 		"civilization": CivilizationCatalog.get_display_name(civilization_id),
 		"unit_type": unit_type,
+		"can_build": unit_type == UNIT_TYPE_VILLAGER,
 	}
+
+
+# Buildings this unit can place from the HUD menu (civ common + unique, villager only).
+func get_buildable_buildings() -> Array:
+	if unit_type != UNIT_TYPE_VILLAGER:
+		return []
+	return BuildingCatalog.get_buildable_for_civ(civilization_id, unit_type)
 
 
 # Applies civilization + unit type stats from CivilizationCatalog.

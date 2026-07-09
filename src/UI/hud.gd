@@ -4,6 +4,7 @@ extends Control
 # - Bottom selection panel shows unit vitals when a unit is clicked
 # - Shows own / enemy + the cosmetic player name
 # - Circular minimap in the bottom-right shows units as coloured dots
+# - Villagers get a build menu of placeable structures
 
 @onready var selection_panel: PanelContainer = $BottomBar/SelectionPanel
 @onready var unit_name_label: Label = $BottomBar/SelectionPanel/Margin/VBox/NameRow/UnitName
@@ -15,10 +16,11 @@ extends Control
 @onready var armor_label: Label = $BottomBar/SelectionPanel/Margin/VBox/StatsBlock/StatsGrid/ArmorValue
 @onready var pierce_label: Label = $BottomBar/SelectionPanel/Margin/VBox/StatsBlock/StatsGrid/PierceValue
 @onready var range_label: Label = $BottomBar/SelectionPanel/Margin/VBox/StatsBlock/StatsGrid/RangeValue
-@onready var empty_hint: Label = $BottomBar/SelectionPanel/Margin/VBox/EmptyHint
 @onready var stats_block: VBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/StatsBlock
 @onready var health_row: HBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/HealthRow
 @onready var name_row: HBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/NameRow
+@onready var build_menu: VBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/BuildMenu
+@onready var build_buttons: HBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/BuildMenu/BuildButtons
 @onready var minimap: Control = $MinimapFrame/Minimap
 
 # Optional civ line under the name row (created at runtime so older scenes still work).
@@ -73,15 +75,17 @@ func set_selected_unit(unit: Node3D) -> void:
 		return
 	_show_unit_selection(unit.get_vitals())
 	_refresh_owner_label(unit)
+	_refresh_build_menu(unit)
 
 
 func _show_empty_selection() -> void:
 	# Hide the whole selection panel when nothing is selected (minimap stays).
 	selection_panel.visible = false
-	empty_hint.visible = false
 	name_row.visible = false
 	health_row.visible = false
 	stats_block.visible = false
+	build_menu.visible = false
+	_clear_build_buttons()
 	unit_name_label.text = ""
 	owner_label.text = ""
 	if _civ_label:
@@ -93,7 +97,6 @@ func _show_empty_selection() -> void:
 
 func _show_unit_selection(vitals: Dictionary) -> void:
 	selection_panel.visible = true
-	empty_hint.visible = false
 	name_row.visible = true
 	health_row.visible = true
 	stats_block.visible = true
@@ -117,6 +120,41 @@ func _refresh_vitals(vitals: Dictionary) -> void:
 	armor_label.text = str(int(vitals.get("armor", 0)))
 	pierce_label.text = str(int(vitals.get("pierce_armor", 0)))
 	range_label.text = str(vitals.get("attack_range", 0))
+
+
+func _refresh_build_menu(unit: Node3D) -> void:
+	_clear_build_buttons()
+	build_menu.visible = false
+
+	if unit == null or not unit.is_multiplayer_authority():
+		return
+	if not unit.has_method("get_buildable_buildings"):
+		return
+
+	var buildings: Array = unit.get_buildable_buildings()
+	if buildings.is_empty():
+		return
+
+	build_menu.visible = true
+	for def in buildings:
+		var building_id := str(def.get("id", ""))
+		var button := Button.new()
+		button.text = str(def.get("display_name", building_id))
+		button.tooltip_text = str(def.get("description", ""))
+		button.focus_mode = Control.FOCUS_NONE
+		button.pressed.connect(_on_build_button_pressed.bind(building_id))
+		build_buttons.add_child(button)
+
+
+func _clear_build_buttons() -> void:
+	for child in build_buttons.get_children():
+		child.queue_free()
+
+
+func _on_build_button_pressed(building_id: String) -> void:
+	var camera := get_viewport().get_camera_3d()
+	if camera != null and camera.has_method("begin_building_placement"):
+		camera.begin_building_placement(building_id)
 
 
 # Shows "You — Alice" (cyan) or "Enemy — Bob" (red) using cosmetic lobby names.

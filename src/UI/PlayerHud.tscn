@@ -1,7 +1,7 @@
-[gd_scene load_steps=4 format=3 uid="uid://bqplayerhudscene"]
+[gd_scene load_steps=4 format=3 uid="uid://c7fktrgdx42fq"]
 
-[ext_resource type="Script" path="res://src/UI/hud.gd" id="1_hud"]
-[ext_resource type="Script" path="res://src/UI/minimap.gd" id="2_minimap"]
+[ext_resource type="Script" uid="uid://c4e1usa0ue064" path="res://src/UI/hud.gd" id="1_hud"]
+[ext_resource type="Script" uid="uid://nd5xt87cc11m" path="res://src/UI/minimap.gd" id="2_minimap"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
 bg_color = Color(0.08, 0.08, 0.1, 0.88)
@@ -31,17 +31,16 @@ anchors_preset = 12
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 16.0
-offset_top = -168.0
-offset_right = -200.0
-offset_bottom = -12.0
+offset_top = -210.0
+offset_right = -192.0
+offset_bottom = -2.0
 grow_horizontal = 2
 grow_vertical = 0
-theme_override_constants/separation = 12
 mouse_filter = 0
+theme_override_constants/separation = 12
 
 [node name="SelectionPanel" type="PanelContainer" parent="BottomBar"]
-custom_minimum_size = Vector2(360, 140)
+custom_minimum_size = Vector2(360, 180)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
@@ -57,12 +56,6 @@ theme_override_constants/margin_bottom = 10
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="EmptyHint" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox"]
-layout_mode = 2
-text = "Select a unit"
-horizontal_alignment = 1
-vertical_alignment = 1
-
 [node name="NameRow" type="HBoxContainer" parent="BottomBar/SelectionPanel/Margin/VBox"]
 visible = false
 layout_mode = 2
@@ -76,7 +69,7 @@ text = "Villager"
 
 [node name="OwnerLabel" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/NameRow"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.35, 0.85, 1.0, 1)
+theme_override_colors/font_color = Color(0.35, 0.85, 1, 1)
 theme_override_font_sizes/font_size = 14
 text = "You"
 horizontal_alignment = 2
@@ -112,9 +105,9 @@ layout_mode = 2
 
 [node name="StatsGrid" type="GridContainer" parent="BottomBar/SelectionPanel/Margin/VBox/StatsBlock"]
 layout_mode = 2
-columns = 4
 theme_override_constants/h_separation = 16
 theme_override_constants/v_separation = 4
+columns = 4
 
 [node name="AttackLabel" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/StatsBlock/StatsGrid"]
 layout_mode = 2
@@ -152,6 +145,21 @@ text = "Range"
 layout_mode = 2
 text = "0"
 
+[node name="BuildMenu" type="VBoxContainer" parent="BottomBar/SelectionPanel/Margin/VBox"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="BuildTitle" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/BuildMenu"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.72, 0.55, 1)
+theme_override_font_sizes/font_size = 14
+text = "Build"
+
+[node name="BuildButtons" type="HBoxContainer" parent="BottomBar/SelectionPanel/Margin/VBox/BuildMenu"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
 [node name="MinimapFrame" type="PanelContainer" parent="."]
 clip_contents = true
 custom_minimum_size = Vector2(168, 168)
@@ -161,10 +169,8 @@ anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -188.0
-offset_top = -188.0
-offset_right = -12.0
-offset_bottom = -12.0
+offset_left = -192.0
+offset_top = -180.0
 grow_horizontal = 0
 grow_vertical = 0
 theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
