@@ -8,6 +8,7 @@ var units_container: Node3D = null
 var buildings_container: Node3D = null
 
 const BUILDING_SCENE := preload("res://src/Buildings/Building.tscn")
+const UNIT_SCENE := preload("res://src/Units/Unit.tscn")
 var _next_building_serial: int = 1
 
 func register_units_container(node: Node3D):
@@ -20,7 +21,6 @@ func register_buildings_container(node: Node3D) -> void:
 	print("SimulationManager: Buildings container registered successfully!")
 
 
-# Called by the host when a match starts — aligns ticks and clears stale commands on every peer.
 @rpc("authority", "call_local", "reliable")
 func reset_match(server_tick: int) -> void:
 	current_tick = server_tick
@@ -36,19 +36,13 @@ func _ready():
 	add_child(timer)
 
 func _on_tick():
-	# 1. Check if we have commands for the current tick from ALL players
-	# In a real game, if someone is lagging, we WAIT here (The "Lock")
 	execute_tick(current_tick)
 	current_tick += 1
 
 func execute_tick(tick_id: int):
-	# 1. Dispatch commands for this tick
 	var commands = command_buffer.get(tick_id, [])
 	for cmd in commands:
 		apply_command(cmd)
-
-	# 2. Run physics for all units
-	# We pass tick_rate as the 'fake' delta to keep movement speed consistent
 	get_tree().call_group("units", "deterministic_update", tick_rate)
 
 
@@ -63,6 +57,8 @@ func apply_command(cmd: Dictionary):
 			_apply_place_foundation(cmd)
 		"BUILD":
 			_apply_build_command(cmd)
+		"TRAIN_UNIT":
+			_apply_train_unit(cmd)
 		"MOVE":
 			var unit = _find_unit(str(cmd.unit_id))
 			if unit:
@@ -71,6 +67,70 @@ func apply_command(cmd: Dictionary):
 				print("SimulationManager: unit not found for id ", cmd.unit_id)
 		_:
 			print("SimulationManager: unknown command type ", cmd_type)
+
+
+func _apply_train_unit(cmd: Dictionary) -> void:
+	if buildings_container == null or units_container == null:
+		return
+
+	var building := buildings_container.get_node_or_null(str(cmd.get("building_id", ""))) as Node3D
+	if building == null or not bool(building.is_complete):
+		return
+	if not building.has_method("is_town_hall") or not building.is_town_hall():
+		return
+
+	var owner_peer := int(building.owner_id)
+	var requester := int(cmd.get("owner_id", owner_peer))
+	if requester != owner_peer:
+		return
+
+	if not TownState.can_train_unit(owner_peer):
+		print("SimulationManager: population cap reached for peer ", owner_peer)
+		return
+
+	var unit_type := str(cmd.get("unit_type", ""))
+	var trainable: Array = BuildingCatalog.get_trainable_units(str(building.building_type))
+	if unit_type not in trainable:
+		return
+
+	var civ_id := MultiPlayerManager.get_civilization_for_peer(owner_peer)
+	var spawn_pos := building.global_position + Vector3(2.5, 0.0, 0.0)
+	_spawn_unit(owner_peer, unit_type, civ_id, spawn_pos)
+
+
+func _spawn_unit(owner_peer: int, unit_type: String, civ_id: String, position: Vector3) -> void:
+	var unit_id := _generate_unit_id(owner_peer, unit_type)
+	var spawn_data := {
+		"peer_id": owner_peer,
+		"unit_type": unit_type,
+		"unit_id": unit_id,
+		"position": position,
+		"civ_id": civ_id,
+	}
+
+	var spawner := get_tree().root.find_child("MultiplayerSpawner", true, false) as MultiplayerSpawner
+	if spawner != null and multiplayer.multiplayer_peer != null:
+		spawner.spawn(spawn_data)
+		return
+
+	var unit = UNIT_SCENE.instantiate()
+	unit.name = unit_id
+	unit.owner_id = owner_peer
+	unit.set_multiplayer_authority(owner_peer)
+	unit.position = position
+	units_container.add_child(unit)
+	if unit.has_method("apply_unit_definition"):
+		unit.apply_unit_definition(civ_id, unit_type)
+
+
+func _generate_unit_id(owner_peer: int, unit_type: String) -> String:
+	var base := "%d_%s" % [owner_peer, unit_type]
+	if units_container.get_node_or_null(base) == null:
+		return base
+	var serial := 2
+	while units_container.get_node_or_null("%s_%d" % [base, serial]) != null:
+		serial += 1
+	return "%s_%d" % [base, serial]
 
 
 func _apply_build_command(cmd: Dictionary) -> void:
@@ -125,8 +185,12 @@ func _apply_place_foundation(cmd: Dictionary) -> void:
 		print("SimulationManager: building ", building_type, " not available to civ ", civ_id)
 		return
 
-	var target: Vector3 = cmd.get("target", Vector3.ZERO)
 	var owner_peer := int(unit.owner_id) if int(unit.owner_id) != 0 else unit.get_multiplayer_authority()
+	if not BuildingCatalog.can_player_place(building_type, owner_peer):
+		print("SimulationManager: cannot place ", building_type, " for peer ", owner_peer)
+		return
+
+	var target: Vector3 = cmd.get("target", Vector3.ZERO)
 	var building_name := str(cmd.get("building_id", "b_%d" % current_tick))
 
 	var building = BUILDING_SCENE.instantiate()
@@ -136,7 +200,6 @@ func _apply_place_foundation(cmd: Dictionary) -> void:
 	if building.has_method("setup"):
 		building.setup(building_type, owner_peer, true)
 
-	# Send the villager to touch the foundation and finish it.
 	if unit.has_method("assign_build_task"):
 		unit.assign_build_task(building)
 	else:
@@ -144,11 +207,9 @@ func _apply_place_foundation(cmd: Dictionary) -> void:
 
 
 func _find_unit(unit_id: String) -> Node:
-	# Prefer exact node name (e.g. "2_infantry") — peers own multiple units.
 	var unit = units_container.get_node_or_null(unit_id)
 	if unit:
 		return unit
-	# Legacy fallback: old clients sent peer authority as unit_id.
 	for child in units_container.get_children():
 		if "owner_id" in child and str(child.owner_id) == unit_id:
 			return child
@@ -159,8 +220,6 @@ func _find_unit(unit_id: String) -> Node:
 
 @rpc("any_peer", "call_local", "reliable")
 func server_receive_command(cmd):
-	# call_local is required so host-issued commands execute on the host too.
-	# Offline / no peer: treat the local machine as the authority.
 	var offline := multiplayer.multiplayer_peer == null
 	if not offline and not MultiPlayerManager.is_hosting():
 		return

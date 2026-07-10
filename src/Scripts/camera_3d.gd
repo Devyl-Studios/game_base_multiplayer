@@ -22,6 +22,7 @@ extends Camera3D
 @export var enable_edge_scroll: bool = true
 
 var selected_unit: CharacterBody3D = null
+var selected_building: Node = null
 
 # Middle-mouse drag state for free look / rotate.
 var _rotating: bool = false
@@ -35,6 +36,7 @@ var _placement_ghost: MeshInstance3D = null
 # Push selection into every PlayerHud in the scene (one HUD per local view).
 func _notify_hud() -> void:
 	get_tree().call_group("player_hud", "set_selected_unit", selected_unit)
+	get_tree().call_group("player_hud", "set_selected_building", selected_building)
 
 
 func begin_building_placement(building_id: String) -> void:
@@ -242,18 +244,30 @@ func _clamp_height() -> void:
 
 func _handle_selection(mouse_pos: Vector2) -> void:
 	var result = _get_raycast_result(mouse_pos)
-	# Dictionary access: result.collider
-	if not result.is_empty() and result.collider is CharacterBody3D:
-		var unit_hit = result.collider
-		# Own units are selectable for orders; enemies can still be inspected in the HUD.
-		selected_unit = unit_hit
-		if unit_hit.is_multiplayer_authority():
-			print("Selected my unit: ", selected_unit.name)
-		else:
-			print("Inspecting enemy unit: ", selected_unit.name)
-	else:
-		selected_unit = null
-		print("Deselected")
+	if not result.is_empty():
+		var building := _resolve_building_from_collider(result.collider)
+		if building != null:
+			selected_building = building
+			selected_unit = null
+			cancel_building_placement()
+			_notify_hud()
+			return
+
+		if result.collider is CharacterBody3D:
+			var unit_hit = result.collider
+			selected_unit = unit_hit
+			selected_building = null
+			if unit_hit.is_multiplayer_authority():
+				print("Selected my unit: ", selected_unit.name)
+			else:
+				print("Inspecting enemy unit: ", selected_unit.name)
+			cancel_building_placement()
+			_notify_hud()
+			return
+
+	selected_unit = null
+	selected_building = null
+	print("Deselected")
 	cancel_building_placement()
 	_notify_hud()
 

@@ -30,6 +30,45 @@ func complete_construction() -> void:
 	_apply_visuals()
 
 
+func get_role() -> String:
+	return str(_definition.get("role", ""))
+
+
+func is_town_hall() -> bool:
+	return get_role() == BuildingCatalog.ROLE_TOWN_HALL
+
+
+func is_house() -> bool:
+	return get_role() == BuildingCatalog.ROLE_HOUSE
+
+
+# Snapshot for the HUD when a building is selected.
+func get_vitals() -> Dictionary:
+	var display_name := str(_definition.get("display_name", "Building"))
+	var role := get_role()
+	var status := "Complete" if is_complete else "Under construction"
+	var info := {
+		"name": display_name,
+		"class": role.replace("_", " ").capitalize(),
+		"status": status,
+		"owner_id": owner_id,
+		"building_type": building_type,
+		"is_complete": is_complete,
+		"is_building": true,
+		"is_town_hall": is_town_hall(),
+		"is_house": is_house(),
+	}
+
+	if is_house():
+		info["population_bonus"] = int(_definition.get("population_bonus", TownState.POP_PER_HOUSE))
+	if is_town_hall() and is_complete:
+		info["population_used"] = TownState.get_population_used(owner_id)
+		info["population_cap"] = TownState.get_population_cap(owner_id)
+		info["trainable_units"] = BuildingCatalog.get_trainable_units(building_type)
+
+	return info
+
+
 func get_touch_position() -> Vector3:
 	return global_position
 

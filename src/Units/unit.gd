@@ -1,5 +1,8 @@
 extends CharacterBody3D
 
+# Player-owned unit: movement is driven by SimulationManager's deterministic tick,
+# not _physics_process. Visuals (walk animation) run locally from synced velocity.
+
 const DEFAULT_MOVE_SPEED = 5.0
 const GRAVITY = 9.8
 
@@ -21,47 +24,42 @@ const UNIT_TYPE_INFANTRY := "infantry"
 @export var move_speed: float = DEFAULT_MOVE_SPEED
 @export var unit_class: String = "Civilian"
 
-# We use @onready to ensure the node is available before we access it.
 @onready var navigation_agent: NavigationAgent3D = $NavigationAgent3D
 @onready var visuals: Node3D = $visuals
 @onready var body_mesh: MeshInstance3D = $visuals/MeshInstance3D
 @onready var direction_mesh: MeshInstance3D = $visuals/MeshInstance3D2
 @onready var villager_model: Node3D = $visuals/Walking
-var target_position: Vector3
-var grid_speed: float = 0.5 # Discrete distance per tick
-
 @onready var nav_agent = $NavigationAgent3D
 
-# Procedural meshes used as role markers (tool vs spear).
+var target_position: Vector3
+var grid_speed: float = 0.5 # Legacy; unused by current nav-based movement.
+
+# Procedural meshes spawned at runtime for infantry role markers (spear / shield).
 var _role_marker: MeshInstance3D = null
 var _secondary_marker: MeshInstance3D = null
 
-# Walk cycle from Walking.fbx (AnimationPlayer under the imported model).
+# --- Walk animation (Walking.fbx under visuals/Walking) ---
 var _anim_player: AnimationPlayer = null
 var _walk_anim_name: String = ""
 var _is_playing_walk: bool = false
 const WALK_ANIM_SPEED_THRESHOLD := 0.15
 
-# Active construction job — villager walks to the foundation and finishes on touch.
+# --- Construction ---
+# Build jobs come from explicit orders only (right-click building → BUILD, or PLACE_FOUNDATION).
 var _build_target: Node3D = null
-const BUILD_TOUCH_DISTANCE := 1.5
-const BUILD_REACQUIRE_DISTANCE := 5.0
+const BUILD_TOUCH_DISTANCE := 1.5 # metres from building edge to finish construction
 
 
 func _ready():
-	# Add unit to the "units" group so SimulationManager can call deterministic_update on it
-	add_to_group("units")
+	add_to_group("units") # SimulationManager calls deterministic_update on this group
 	health = max_health
 	_setup_walk_animation()
 	_apply_role_visuals()
-	# Wait for the navigation map to be ready before using the navigation agent
 	call_deferred("_setup_navigation_agent")
 
 
 func _setup_navigation_agent():
-	# Wait for the navigation map to be ready
-	await get_tree().physics_frame
-	# NavigationAgent3D needs to be aware of the unit's position
+	await get_tree().physics_frame # nav map must exist before the agent can path
 	nav_agent.set_velocity(Vector3.ZERO)
 
 
@@ -78,11 +76,9 @@ func _setup_walk_animation() -> void:
 		push_warning("Unit: AnimationPlayer has no animations")
 		return
 
-	# Prefer a walk-named clip; otherwise use the first imported animation.
 	var source_anim_name := ""
 	for anim_name in anim_names:
-		var lower := String(anim_name).to_lower()
-		if "walk" in lower:
+		if "walk" in String(anim_name).to_lower():
 			source_anim_name = anim_name
 			break
 	if source_anim_name == "":
@@ -92,11 +88,11 @@ func _setup_walk_animation() -> void:
 	if _walk_anim_name == "":
 		_walk_anim_name = source_anim_name
 
-	# Advance on the render frame so the walk cycle stays smooth even with a low sim tick rate.
+	# Sim tick is ~5 ms; advance animation on render frames so the cycle stays smooth.
 	_anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 
 
-# Imported FBX libraries are often read-only — copy into a local library and strip root motion.
+# FBX imports are read-only — duplicate the clip, strip root motion, store in a local library.
 func _prepare_in_place_walk_animation(anim_name: String) -> String:
 	var source := _anim_player.get_animation(anim_name)
 	if source == null:
@@ -119,13 +115,11 @@ func _prepare_in_place_walk_animation(anim_name: String) -> String:
 	return local_path
 
 
-# Keep locomotion on CharacterBody3D; kill horizontal bone translation so loops don't snap.
+# CharacterBody3D owns world movement; zero horizontal bone drift so loops don't snap.
 func _strip_root_motion(anim: Animation) -> void:
 	for track_idx in range(anim.get_track_count()):
 		if anim.track_get_type(track_idx) != Animation.TYPE_POSITION_3D:
 			continue
-		# Zero X/Z on every position track. Walk clips often put forward drift on Hips
-		# (or an unnamed root), which snaps back when the loop restarts.
 		for key_idx in range(anim.track_get_key_count(track_idx)):
 			var pos: Vector3 = anim.track_get_key_value(track_idx, key_idx)
 			anim.track_set_key_value(track_idx, key_idx, Vector3(0.0, pos.y, 0.0))
@@ -146,16 +140,14 @@ func _update_walk_animation() -> void:
 			_anim_player.play(_walk_anim_name)
 			_is_playing_walk = true
 	elif _is_playing_walk:
-		# keep_state=true avoids a bind-pose snap when the unit stops.
-		_anim_player.stop(true)
+		_anim_player.stop(true) # keep_state avoids bind-pose pop when stopping
 		_is_playing_walk = false
 
 
+# Called once per simulation tick on every peer — must stay deterministic.
 func deterministic_update(tick_delta: float):
-	# Update navigation agent's velocity so it knows the unit's current movement
 	navigation_agent.set_velocity(velocity)
 
-	# 1. CALCULATE HORIZONTAL VELOCITY (X and Z)
 	var move_velocity = Vector3.ZERO
 	if not navigation_agent.is_navigation_finished():
 		var next_p = navigation_agent.get_next_path_position()
@@ -163,39 +155,26 @@ func deterministic_update(tick_delta: float):
 		move_velocity = Vector3(dir.x, 0, dir.z) * move_speed
 		handle_rotation(tick_delta)
 
-	# 2. CALCULATE VERTICAL VELOCITY (Y)
 	if not is_on_floor():
 		velocity.y -= GRAVITY * tick_delta
 	else:
-		velocity.y = -0.1
+		velocity.y = -0.1 # small downward bias keeps is_on_floor() stable
 
-	# 3. MERGE THEM
 	velocity.x = move_velocity.x
 	velocity.z = move_velocity.z
-
-	# 4. EXECUTE
 	move_and_slide()
 
-	# 5. Visual-only walk cycle (local; driven by synced movement state)
-	_update_walk_animation()
-
-	# 6. Finish construction when close enough to the foundation.
+	_update_walk_animation() # visual only; not part of sim state
 	_try_complete_build()
 
 
+# Standard move order — clears any build job so the villager is free to go elsewhere.
 func set_movement_target(target: Vector3):
-	# Re-link construction if the move order is aimed at an owned unfinished foundation.
-	if unit_type == UNIT_TYPE_VILLAGER:
-		var nearby := _find_incomplete_foundation_near(target, BUILD_REACQUIRE_DISTANCE)
-		if nearby != null:
-			assign_build_task(nearby)
-			return
-
 	_build_target = null
 	nav_agent.target_position = target
 
 
-# Ordered by the simulation after a foundation is placed.
+# Sent after PLACE_FOUNDATION or BUILD commands — path to the building shell, not its centre.
 func assign_build_task(building: Node3D) -> void:
 	_build_target = building
 	if building != null and is_instance_valid(building):
@@ -221,6 +200,7 @@ func _is_owned_incomplete_foundation(building: Node) -> bool:
 	return int(building.owner_id) == _get_unit_owner_peer()
 
 
+# Horizontal distance from a world point to the building's outer footprint (not its pivot).
 func _distance_to_building_edge(building: Node3D, world_pos: Vector3) -> float:
 	var to_center: Vector3 = building.global_position - world_pos
 	to_center.y = 0.0
@@ -230,50 +210,17 @@ func _distance_to_building_edge(building: Node3D, world_pos: Vector3) -> float:
 	return maxf(0.0, to_center.length() - radius)
 
 
-func _find_incomplete_foundation_near(world_pos: Vector3, max_distance: float) -> Node3D:
-	var best: Node3D = null
-	var best_dist := max_distance + 1.0
-	var best_name := ""
-
-	for node in get_tree().get_nodes_in_group("buildings"):
-		if not node is Node3D:
-			continue
-		var building_node := node as Node3D
-		if not _is_owned_incomplete_foundation(building_node):
-			continue
-		var dist: float = _distance_to_building_edge(building_node, world_pos)
-		if dist > max_distance:
-			continue
-		var node_name := str(building_node.name)
-		if dist < best_dist or (is_equal_approx(dist, best_dist) and (best == null or node_name < best_name)):
-			best = building_node
-			best_dist = dist
-			best_name = node_name
-
-	return best
-
-
+# Finish construction only for an explicitly assigned target (BUILD / PLACE_FOUNDATION).
 func _try_complete_build() -> void:
 	if unit_type != UNIT_TYPE_VILLAGER:
 		return
 
 	var building := _build_target
 	if building == null or not is_instance_valid(building) or not _is_owned_incomplete_foundation(building):
-		# No active job — still finish if we walked into range of an owned foundation.
-		building = _find_incomplete_foundation_near(global_position, BUILD_TOUCH_DISTANCE)
-		_build_target = building
-
-	if building == null or not is_instance_valid(building):
-		_build_target = null
-		return
-	if not _is_owned_incomplete_foundation(building):
 		_build_target = null
 		return
 
-	var to_building := building.global_position - global_position
-	to_building.y = 0.0
-	var dist_to_edge := _distance_to_building_edge(building, global_position)
-	if dist_to_edge > BUILD_TOUCH_DISTANCE:
+	if _distance_to_building_edge(building, global_position) > BUILD_TOUCH_DISTANCE:
 		return
 
 	if building.has_method("complete_construction"):
@@ -282,7 +229,6 @@ func _try_complete_build() -> void:
 	nav_agent.target_position = global_position
 
 
-# Damage helper so combat systems and HUD stay in sync.
 func apply_damage(amount: float) -> void:
 	health = clampf(health - amount, 0.0, max_health)
 
@@ -293,7 +239,6 @@ func get_health_ratio() -> float:
 	return health / max_health
 
 
-# Snapshot used by the HUD selection panel.
 func get_vitals() -> Dictionary:
 	return {
 		"name": unit_display_name,
@@ -313,14 +258,13 @@ func get_vitals() -> Dictionary:
 	}
 
 
-# Buildings this unit can place from the HUD menu (civ common + unique, villager only).
 func get_buildable_buildings() -> Array:
 	if unit_type != UNIT_TYPE_VILLAGER:
 		return []
-	return BuildingCatalog.get_buildable_for_civ(civilization_id, unit_type)
+	var owner_peer := owner_id if owner_id != 0 else get_multiplayer_authority()
+	return BuildingCatalog.get_buildable_for_civ(civilization_id, unit_type, owner_peer)
 
 
-# Applies civilization + unit type stats from CivilizationCatalog.
 func apply_unit_definition(civ_id: String, type_id: String) -> void:
 	civilization_id = civ_id
 	unit_type = type_id if type_id != "" else UNIT_TYPE_VILLAGER
@@ -337,12 +281,10 @@ func apply_unit_definition(civ_id: String, type_id: String) -> void:
 	_apply_role_visuals()
 
 
-# Backwards-compatible wrapper used by older spawn paths.
 func apply_civilization(civ_id: String) -> void:
 	apply_unit_definition(civ_id, unit_type)
 
 
-# Villager = Walking model; Infantry = capsule + direction mesh + spear / shield.
 func _apply_role_visuals() -> void:
 	if visuals == null:
 		return
@@ -350,7 +292,6 @@ func _apply_role_visuals() -> void:
 
 	var is_infantry := unit_type == UNIT_TYPE_INFANTRY
 
-	# Civilians use the FBX; infantry uses the procedural capsule stand-in.
 	if villager_model:
 		villager_model.visible = not is_infantry
 	if body_mesh:
@@ -362,16 +303,16 @@ func _apply_role_visuals() -> void:
 		var mat := StandardMaterial3D.new()
 		mat.roughness = 0.85
 		if is_infantry:
-			mat.albedo_color = Color(0.28, 0.32, 0.4) # steel / armor tone
+			mat.albedo_color = Color(0.28, 0.32, 0.4)
 			body_mesh.scale = Vector3(1.15, 1.05, 1.15)
 		else:
-			mat.albedo_color = Color(0.55, 0.42, 0.28) # earthy / worker cloth
+			mat.albedo_color = Color(0.55, 0.42, 0.28)
 			body_mesh.scale = Vector3(1.0, 1.0, 1.0)
 		body_mesh.material_override = mat
 
 	if is_infantry:
 		_build_infantry_markers()
-	# Villagers already read as civilians from the Walking model — no tool props.
+
 
 func _clear_role_markers() -> void:
 	if _role_marker and is_instance_valid(_role_marker):
@@ -383,7 +324,6 @@ func _clear_role_markers() -> void:
 
 
 func _build_villager_markers() -> void:
-	# Short staff / hammer across the shoulder — reads as a worker tool.
 	_role_marker = MeshInstance3D.new()
 	var pole := CylinderMesh.new()
 	pole.top_radius = 0.04
@@ -409,7 +349,6 @@ func _build_villager_markers() -> void:
 
 
 func _build_infantry_markers() -> void:
-	# Tall spear held upright + small shield — military silhouette.
 	_role_marker = MeshInstance3D.new()
 	var spear := CylinderMesh.new()
 	spear.top_radius = 0.03
@@ -423,7 +362,6 @@ func _build_infantry_markers() -> void:
 	_role_marker.rotation_degrees = Vector3(8, 0, 12)
 	visuals.add_child(_role_marker)
 
-	# Spear tip
 	var tip := MeshInstance3D.new()
 	var tip_mesh := PrismMesh.new()
 	tip_mesh.size = Vector3(0.12, 0.25, 0.08)
@@ -457,6 +395,7 @@ func handle_rotation(delta: float):
 		basis = basis.slerp(target_basis, 10.0 * delta).orthonormalized()
 
 
+# Avoidance callback — only the server applies this path; clients follow synced position.
 func _on_navigation_agent_3d_velocity_computed(safe_velocity: Vector3) -> void:
 	if not multiplayer.is_server():
 		return

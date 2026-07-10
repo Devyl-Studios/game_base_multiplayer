@@ -1,10 +1,6 @@
 extends Control
 
-# AoE-style player HUD:
-# - Bottom selection panel shows unit vitals when a unit is clicked
-# - Shows own / enemy + the cosmetic player name
-# - Circular minimap in the bottom-right shows units as coloured dots
-# - Villagers get a build menu of placeable structures
+# Bottom selection panel for units and buildings (town hall training, villager build menu).
 
 @onready var selection_panel: PanelContainer = $BottomBar/SelectionPanel
 @onready var unit_name_label: Label = $BottomBar/SelectionPanel/Margin/VBox/NameRow/UnitName
@@ -21,21 +17,22 @@ extends Control
 @onready var name_row: HBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/NameRow
 @onready var build_menu: VBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/BuildMenu
 @onready var build_buttons: HBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/BuildMenu/BuildButtons
+@onready var train_menu: VBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/TrainMenu
+@onready var train_buttons: HBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/TrainMenu/TrainButtons
+@onready var population_label: Label = $BottomBar/SelectionPanel/Margin/VBox/TrainMenu/PopulationLabel
 @onready var minimap: Control = $MinimapFrame/Minimap
 
-# Optional civ line under the name row (created at runtime so older scenes still work).
 var _civ_label: Label = null
 
-# World extents used to project 3D positions onto the circular minimap.
 @export var map_half_size: Vector2 = Vector2(10.5, 14.5)
 @export var own_color: Color = Color(0.35, 0.85, 1.0, 1.0)
 @export var enemy_color: Color = Color(0.95, 0.35, 0.28, 1.0)
 
 var _selected_unit: Node3D = null
+var _selected_building: Node3D = null
 
 
 func _ready() -> void:
-	# Camera (and anything else) can push selection through this group.
 	add_to_group("player_hud")
 	_ensure_civ_label()
 	_show_empty_selection()
@@ -56,43 +53,68 @@ func _ensure_civ_label() -> void:
 
 
 func _process(_delta: float) -> void:
-	# Keep vitals fresh if HP changes mid-selection.
 	if is_instance_valid(_selected_unit) and _selected_unit.has_method("get_vitals"):
-		_refresh_vitals(_selected_unit.get_vitals())
+		_refresh_unit_vitals(_selected_unit.get_vitals())
 		_refresh_owner_label(_selected_unit)
-	elif _selected_unit != null:
-		# Unit was freed / despawned.
-		set_selected_unit(null)
+	elif is_instance_valid(_selected_building) and _selected_building.has_method("get_vitals"):
+		_refresh_building_vitals(_selected_building.get_vitals())
+		_refresh_building_owner_label(_selected_building)
+	elif _selected_unit != null or _selected_building != null:
+		_clear_selection()
 	minimap.queue_redraw()
 
 
-# Called by the camera when the local player clicks a unit (or empty ground).
 func set_selected_unit(unit: Node3D) -> void:
 	_selected_unit = unit
-	minimap.selected_unit = unit
-	if unit == null or not unit.has_method("get_vitals"):
-		_show_empty_selection()
+	if unit != null:
+		_selected_building = null
+	_refresh_selection()
+
+
+func set_selected_building(building: Node3D) -> void:
+	_selected_building = building
+	if building != null:
+		_selected_unit = null
+	_refresh_selection()
+
+
+func _clear_selection() -> void:
+	_selected_unit = null
+	_selected_building = null
+	_show_empty_selection()
+
+
+func _refresh_selection() -> void:
+	_clear_build_buttons()
+	_clear_train_buttons()
+	build_menu.visible = false
+	train_menu.visible = false
+
+	if _selected_unit != null and _selected_unit.has_method("get_vitals"):
+		_show_unit_selection(_selected_unit.get_vitals())
+		_refresh_owner_label(_selected_unit)
+		_refresh_build_menu(_selected_unit)
 		return
-	_show_unit_selection(unit.get_vitals())
-	_refresh_owner_label(unit)
-	_refresh_build_menu(unit)
+
+	if _selected_building != null and _selected_building.has_method("get_vitals"):
+		_show_building_selection(_selected_building.get_vitals())
+		_refresh_building_owner_label(_selected_building)
+		_refresh_train_menu(_selected_building)
+		return
+
+	_show_empty_selection()
 
 
 func _show_empty_selection() -> void:
-	# Hide the whole selection panel when nothing is selected (minimap stays).
 	selection_panel.visible = false
 	name_row.visible = false
 	health_row.visible = false
 	stats_block.visible = false
 	build_menu.visible = false
-	_clear_build_buttons()
-	unit_name_label.text = ""
-	owner_label.text = ""
+	train_menu.visible = false
 	if _civ_label:
 		_civ_label.visible = false
 		_civ_label.text = ""
-	health_bar.value = 0.0
-	health_label.text = ""
 
 
 func _show_unit_selection(vitals: Dictionary) -> void:
@@ -102,10 +124,20 @@ func _show_unit_selection(vitals: Dictionary) -> void:
 	stats_block.visible = true
 	if _civ_label:
 		_civ_label.visible = true
-	_refresh_vitals(vitals)
+	_refresh_unit_vitals(vitals)
 
 
-func _refresh_vitals(vitals: Dictionary) -> void:
+func _show_building_selection(vitals: Dictionary) -> void:
+	selection_panel.visible = true
+	name_row.visible = true
+	health_row.visible = false
+	stats_block.visible = false
+	if _civ_label:
+		_civ_label.visible = false
+	_refresh_building_vitals(vitals)
+
+
+func _refresh_unit_vitals(vitals: Dictionary) -> void:
 	unit_name_label.text = str(vitals.get("name", "Unit"))
 	unit_class_label.text = str(vitals.get("class", ""))
 	if _civ_label:
@@ -120,6 +152,15 @@ func _refresh_vitals(vitals: Dictionary) -> void:
 	armor_label.text = str(int(vitals.get("armor", 0)))
 	pierce_label.text = str(int(vitals.get("pierce_armor", 0)))
 	range_label.text = str(vitals.get("attack_range", 0))
+
+
+func _refresh_building_vitals(vitals: Dictionary) -> void:
+	unit_name_label.text = str(vitals.get("name", "Building"))
+	unit_class_label.text = str(vitals.get("status", ""))
+
+	if bool(vitals.get("is_house", false)):
+		var bonus := int(vitals.get("population_bonus", TownState.POP_PER_HOUSE))
+		unit_class_label.text = "%s — +%d pop cap" % [vitals.get("status", ""), bonus]
 
 
 func _refresh_build_menu(unit: Node3D) -> void:
@@ -146,8 +187,47 @@ func _refresh_build_menu(unit: Node3D) -> void:
 		build_buttons.add_child(button)
 
 
+func _refresh_train_menu(building: Node3D) -> void:
+	_clear_train_buttons()
+	train_menu.visible = false
+
+	if building == null or not building.has_method("get_vitals"):
+		return
+	var vitals: Dictionary = building.get_vitals()
+	if not bool(vitals.get("is_town_hall", false)) or not bool(vitals.get("is_complete", false)):
+		return
+
+	var owner_id := int(vitals.get("owner_id", 0))
+	if owner_id != _get_local_peer_id():
+		return
+
+	train_menu.visible = true
+	population_label.visible = true
+	var used := int(vitals.get("population_used", TownState.get_population_used(owner_id)))
+	var cap := int(vitals.get("population_cap", TownState.get_population_cap(owner_id)))
+	population_label.text = "Population: %d / %d" % [used, cap]
+
+	var trainable: Array = vitals.get("trainable_units", [])
+	var civ_id := MultiPlayerManager.get_civilization_for_peer(owner_id)
+	for unit_type in trainable:
+		var type_id := str(unit_type)
+		var stats := CivilizationCatalog.get_unit_stats(civ_id, type_id)
+		var label := str(stats.get("unit_display_name", type_id.capitalize()))
+		var button := Button.new()
+		button.text = label
+		button.focus_mode = Control.FOCUS_NONE
+		button.disabled = not TownState.can_train_unit(owner_id)
+		button.pressed.connect(_on_train_button_pressed.bind(str(building.name), type_id))
+		train_buttons.add_child(button)
+
+
 func _clear_build_buttons() -> void:
 	for child in build_buttons.get_children():
+		child.queue_free()
+
+
+func _clear_train_buttons() -> void:
+	for child in train_buttons.get_children():
 		child.queue_free()
 
 
@@ -157,26 +237,54 @@ func _on_build_button_pressed(building_id: String) -> void:
 		camera.begin_building_placement(building_id)
 
 
-# Shows "You — Alice" (cyan) or "Enemy — Bob" (red) using cosmetic lobby names.
-func _refresh_owner_label(unit: Node3D) -> void:
-	# Prefer multiplayer authority — owner_id may not replicate to clients.
-	var owner_id := unit.get_multiplayer_authority()
-	if "owner_id" in unit and int(unit.owner_id) != 0:
-		# Only trust owner_id when it matches authority (avoids stale defaults).
-		var exported_owner := int(unit.owner_id)
-		if exported_owner == owner_id or owner_id == 0:
-			owner_id = exported_owner
+func _on_train_button_pressed(building_id: String, unit_type: String) -> void:
+	var cmd := {
+		"type": "TRAIN_UNIT",
+		"building_id": building_id,
+		"unit_type": unit_type,
+		"owner_id": _get_local_peer_id(),
+	}
+	_send_command(cmd)
 
+
+func _send_command(cmd: Dictionary) -> void:
+	if multiplayer.multiplayer_peer == null:
+		SimulationManager.server_receive_command(cmd)
+	else:
+		SimulationManager.server_receive_command.rpc(cmd)
+
+
+func _refresh_owner_label(unit: Node3D) -> void:
+	var owner_id := _resolve_owner_id(unit)
 	var local_id := _get_local_peer_id()
 	var display_name := MultiPlayerManager.get_username_for_peer(owner_id)
-	var is_own := owner_id == local_id
-
-	if is_own:
+	if owner_id == local_id:
 		owner_label.text = "You — %s" % display_name
 		owner_label.add_theme_color_override("font_color", own_color)
 	else:
 		owner_label.text = "Enemy — %s" % display_name
 		owner_label.add_theme_color_override("font_color", enemy_color)
+
+
+func _refresh_building_owner_label(building: Node3D) -> void:
+	var owner_id := int(building.owner_id) if "owner_id" in building else 0
+	var local_id := _get_local_peer_id()
+	var display_name := MultiPlayerManager.get_username_for_peer(owner_id)
+	if owner_id == local_id:
+		owner_label.text = "You — %s" % display_name
+		owner_label.add_theme_color_override("font_color", own_color)
+	else:
+		owner_label.text = "Enemy — %s" % display_name
+		owner_label.add_theme_color_override("font_color", enemy_color)
+
+
+func _resolve_owner_id(unit: Node3D) -> int:
+	var owner_id := unit.get_multiplayer_authority()
+	if "owner_id" in unit and int(unit.owner_id) != 0:
+		var exported_owner := int(unit.owner_id)
+		if exported_owner == owner_id or owner_id == 0:
+			owner_id = exported_owner
+	return owner_id
 
 
 func _get_local_peer_id() -> int:
