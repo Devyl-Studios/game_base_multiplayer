@@ -1,3 +1,6 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+branch_structure.json
+temp_auto_push.bat
+temp_interactive_push.bat
