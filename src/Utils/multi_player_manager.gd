@@ -96,11 +96,7 @@ func set_local_civilization(civ_id: String) -> void:
 func get_civilization_for_peer(peer_id: int) -> String:
 	if player_civilizations.has(peer_id):
 		return str(player_civilizations[peer_id])
-	if multiplayer.multiplayer_peer != null \
-			and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED \
-			and peer_id == multiplayer.get_unique_id():
-		return local_civilization_id
-	if multiplayer.multiplayer_peer == null and peer_id == 1:
+	if peer_id == get_local_peer_id():
 		return local_civilization_id
 	return CivilizationCatalog.DEFAULT_CIV_ID
 
@@ -139,17 +135,52 @@ func is_hosting() -> bool:
 	return _is_hosting()
 
 
+# True when a live multiplayer session is connected (not offline / not a dead peer).
+func is_network_active() -> bool:
+	return _is_peer_connected()
+
+
+# Offline / single-player, or connected host — this machine may apply sim / navigation.
+# Avoid raw multiplayer.is_server(): inactive ENet peers make get_unique_id() return 0.
+func is_offline_or_server() -> bool:
+	if not _is_peer_connected():
+		return true
+	return multiplayer.is_server()
+
+
+# Local peer id. Offline and broken/inactive peers fall back to host id 1.
+func get_local_peer_id() -> int:
+	if not _is_peer_connected():
+		return 1
+	var id := multiplayer.get_unique_id()
+	return id if id != 0 else 1
+
+
+# Safe replacement for Node.is_multiplayer_authority() (which errors when no peer is active).
+func is_local_owner(node: Node) -> bool:
+	if node == null or not is_instance_valid(node):
+		return false
+	var owner_peer := 0
+	if "owner_id" in node and int(node.owner_id) != 0:
+		owner_peer = int(node.owner_id)
+	else:
+		owner_peer = node.get_multiplayer_authority()
+	return owner_peer == get_local_peer_id()
+
+
+# Tear down leftover network state before loading the single-player scene.
+func prepare_single_player() -> void:
+	stop_lobby_discovery()
+	disconnect_session()
+	player_usernames[1] = local_username
+	player_civilizations[1] = local_civilization_id
+
+
 # Cosmetic display name for a peer. Falls back to "Player N" when unknown.
 func get_username_for_peer(peer_id: int) -> String:
 	if player_usernames.has(peer_id):
 		return str(player_usernames[peer_id])
-	# Connected: local peer always uses the local cosmetic name.
-	if multiplayer.multiplayer_peer != null \
-			and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED \
-			and peer_id == multiplayer.get_unique_id():
-		return local_username
-	# Offline / single-player: peer 1 is the local player.
-	if multiplayer.multiplayer_peer == null and peer_id == 1:
+	if peer_id == get_local_peer_id():
 		return local_username
 	return "Player %d" % peer_id
 

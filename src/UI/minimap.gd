@@ -75,12 +75,7 @@ func _world_to_minimap(world_pos: Vector3, center: Vector2, radius: float) -> Ve
 
 
 func _get_local_peer_id() -> int:
-	# Offline / single-player falls back to host id 1.
-	if multiplayer.multiplayer_peer == null:
-		return 1
-	if multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
-		return 1
-	return multiplayer.get_unique_id()
+	return MultiPlayerManager.get_local_peer_id()
 
 
 func _gui_input(event: InputEvent) -> void:

@@ -13,6 +13,8 @@ func _ready() -> void:
 
 
 func _on_single_player_pressed() -> void:
+	# Clear any leftover lobby/ENet session so authority checks work offline.
+	MultiPlayerManager.prepare_single_player()
 	get_tree().change_scene_to_file(SINGLE_PLAYER_SCENE)
 
 

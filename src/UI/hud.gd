@@ -19,7 +19,15 @@ extends Control
 @onready var build_buttons: HBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/BuildMenu/BuildButtons
 @onready var train_menu: VBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/TrainMenu
 @onready var train_buttons: HBoxContainer = $BottomBar/SelectionPanel/Margin/VBox/TrainMenu/TrainButtons
-@onready var population_label: Label = $BottomBar/SelectionPanel/Margin/VBox/TrainMenu/PopulationLabel
+@onready var top_civ_label: Label = $TopBar/Margin/HBox/CivLabel
+@onready var top_food_label: Label = $TopBar/Margin/HBox/FoodLabel
+@onready var top_wood_label: Label = $TopBar/Margin/HBox/WoodLabel
+@onready var top_gold_label: Label = $TopBar/Margin/HBox/GoldLabel
+@onready var top_stone_label: Label = $TopBar/Margin/HBox/StoneLabel
+@onready var top_population_label: Label = $TopBar/Margin/HBox/PopulationLabel
+@onready var top_housing_label: Label = $TopBar/Margin/HBox/HousingLabel
+@onready var top_amenities_label: Label = $TopBar/Margin/HBox/AmenitiesLabel
+@onready var top_happiness_label: Label = $TopBar/Margin/HBox/HappinessLabel
 @onready var minimap: Control = $MinimapFrame/Minimap
 
 var _civ_label: Label = null
@@ -53,6 +61,7 @@ func _ensure_civ_label() -> void:
 
 
 func _process(_delta: float) -> void:
+	_refresh_top_bar()
 	if is_instance_valid(_selected_unit) and _selected_unit.has_method("get_vitals"):
 		_refresh_unit_vitals(_selected_unit.get_vitals())
 		_refresh_owner_label(_selected_unit)
@@ -103,6 +112,67 @@ func _refresh_selection() -> void:
 		return
 
 	_show_empty_selection()
+
+
+func _refresh_top_bar() -> void:
+	var owner_id := MultiPlayerManager.get_local_peer_id()
+	PlayerState.ensure_player(owner_id)
+	var snapshot: Dictionary = PlayerState.get_top_bar_snapshot(owner_id)
+
+	var civ_id := MultiPlayerManager.get_civilization_for_peer(owner_id)
+	top_civ_label.text = CivilizationCatalog.get_display_name(civ_id)
+
+	var resources: Dictionary = snapshot.get("resources", {})
+	var rates: Dictionary = snapshot.get("rates", {})
+	top_food_label.text = _format_resource_line("Food", int(resources.get("food", 0)), float(rates.get("food", 0.0)))
+	top_wood_label.text = _format_resource_line("Wood", int(resources.get("wood", 0)), float(rates.get("wood", 0.0)))
+	top_gold_label.text = _format_resource_line("Gold", int(resources.get("gold", 0)), float(rates.get("gold", 0.0)))
+	top_stone_label.text = _format_resource_line("Stone", int(resources.get("stone", 0)), float(rates.get("stone", 0.0)))
+
+	var used := int(snapshot.get("population_used", 0))
+	var cap := int(snapshot.get("population_cap", TownState.BASE_POPULATION_CAP))
+	top_population_label.text = "Pop: %d / %d" % [used, cap]
+	top_housing_label.text = "Housing: %d" % cap
+
+	var amenities_provided := int(snapshot.get("amenities_provided", 0))
+	var amenities_balance := int(snapshot.get("amenities_balance", 0))
+	var balance_text := "+%d" % amenities_balance if amenities_balance >= 0 else str(amenities_balance)
+	top_amenities_label.text = "Amenities: %d (%s)" % [amenities_provided, balance_text]
+
+	var happiness := str(snapshot.get("happiness", "Content"))
+	top_happiness_label.text = happiness
+	top_happiness_label.add_theme_color_override("font_color", _happiness_color(happiness))
+
+	_refresh_train_button_states(owner_id)
+
+
+func _format_resource_line(resource_name: String, amount: int, rate: float) -> String:
+	if rate > 0.01:
+		return "%s: %d (+%.1f/s)" % [resource_name, amount, rate]
+	return "%s: %d" % [resource_name, amount]
+
+
+func _happiness_color(happiness: String) -> Color:
+	match happiness:
+		"Ecstatic":
+			return Color(0.45, 0.95, 0.55, 1.0)
+		"Happy":
+			return Color(0.55, 0.9, 0.62, 1.0)
+		"Content":
+			return Color(0.75, 0.78, 0.55, 1.0)
+		"Displeased":
+			return Color(0.95, 0.7, 0.35, 1.0)
+		_:
+			return Color(0.95, 0.4, 0.35, 1.0)
+
+
+func _refresh_train_button_states(owner_id: int) -> void:
+	if not train_menu.visible:
+		return
+	var can_train := TownState.can_train_unit(owner_id)
+	for child in train_buttons.get_children():
+		if child is Button:
+			child.disabled = not can_train
 
 
 func _show_empty_selection() -> void:
@@ -167,7 +237,7 @@ func _refresh_build_menu(unit: Node3D) -> void:
 	_clear_build_buttons()
 	build_menu.visible = false
 
-	if unit == null or not unit.is_multiplayer_authority():
+	if unit == null or not MultiPlayerManager.is_local_owner(unit):
 		return
 	if not unit.has_method("get_buildable_buildings"):
 		return
@@ -198,14 +268,10 @@ func _refresh_train_menu(building: Node3D) -> void:
 		return
 
 	var owner_id := int(vitals.get("owner_id", 0))
-	if owner_id != _get_local_peer_id():
+	if owner_id != MultiPlayerManager.get_local_peer_id():
 		return
 
 	train_menu.visible = true
-	population_label.visible = true
-	var used := int(vitals.get("population_used", TownState.get_population_used(owner_id)))
-	var cap := int(vitals.get("population_cap", TownState.get_population_cap(owner_id)))
-	population_label.text = "Population: %d / %d" % [used, cap]
 
 	var trainable: Array = vitals.get("trainable_units", [])
 	var civ_id := MultiPlayerManager.get_civilization_for_peer(owner_id)
@@ -242,13 +308,13 @@ func _on_train_button_pressed(building_id: String, unit_type: String) -> void:
 		"type": "TRAIN_UNIT",
 		"building_id": building_id,
 		"unit_type": unit_type,
-		"owner_id": _get_local_peer_id(),
+		"owner_id": MultiPlayerManager.get_local_peer_id(),
 	}
 	_send_command(cmd)
 
 
 func _send_command(cmd: Dictionary) -> void:
-	if multiplayer.multiplayer_peer == null:
+	if not MultiPlayerManager.is_network_active():
 		SimulationManager.server_receive_command(cmd)
 	else:
 		SimulationManager.server_receive_command.rpc(cmd)
@@ -256,7 +322,7 @@ func _send_command(cmd: Dictionary) -> void:
 
 func _refresh_owner_label(unit: Node3D) -> void:
 	var owner_id := _resolve_owner_id(unit)
-	var local_id := _get_local_peer_id()
+	var local_id := MultiPlayerManager.get_local_peer_id()
 	var display_name := MultiPlayerManager.get_username_for_peer(owner_id)
 	if owner_id == local_id:
 		owner_label.text = "You — %s" % display_name
@@ -268,7 +334,7 @@ func _refresh_owner_label(unit: Node3D) -> void:
 
 func _refresh_building_owner_label(building: Node3D) -> void:
 	var owner_id := int(building.owner_id) if "owner_id" in building else 0
-	var local_id := _get_local_peer_id()
+	var local_id := MultiPlayerManager.get_local_peer_id()
 	var display_name := MultiPlayerManager.get_username_for_peer(owner_id)
 	if owner_id == local_id:
 		owner_label.text = "You — %s" % display_name
@@ -285,11 +351,3 @@ func _resolve_owner_id(unit: Node3D) -> int:
 		if exported_owner == owner_id or owner_id == 0:
 			owner_id = exported_owner
 	return owner_id
-
-
-func _get_local_peer_id() -> int:
-	if multiplayer.multiplayer_peer == null:
-		return 1
-	if multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
-		return 1
-	return multiplayer.get_unique_id()

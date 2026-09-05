@@ -6,7 +6,7 @@ extends Camera3D
 # - Mouse wheel zooms
 # - Middle-mouse drag rotates yaw (and optionally pitch with Shift)
 # - Screen-edge scroll pans
-# Comments keep key behaviours easy to tweak later.
+# - V toggles first-person on your selected unit (WASD moves, mouse free for UI/build)
 
 @export var pan_speed: float = 20.0
 @export var fast_pan_multiplier: float = 2.0
@@ -20,9 +20,19 @@ extends Camera3D
 @export var min_pitch_deg: float = -80.0
 @export var max_pitch_deg: float = -15.0
 @export var enable_edge_scroll: bool = true
+@export var fp_eye_height: float = 1.65
+@export var fp_move_lookahead: float = 2.0
+@export var fp_move_command_interval: float = 0.1
 
 var selected_unit: CharacterBody3D = null
 var selected_building: Node = null
+
+# First-person view through the selected unit (toggle with V).
+var _fp_mode: bool = false
+var _fp_unit: CharacterBody3D = null
+var _rts_saved_transform: Transform3D = Transform3D.IDENTITY
+var _fp_move_cooldown: float = 0.0
+var _fp_last_move_target: Vector3 = Vector3.ZERO
 
 # Middle-mouse drag state for free look / rotate.
 var _rotating: bool = false
@@ -40,10 +50,13 @@ func _notify_hud() -> void:
 
 
 func begin_building_placement(building_id: String) -> void:
-	if selected_unit == null or not selected_unit.is_multiplayer_authority():
+	var builder := _fp_unit if _fp_mode and _fp_unit != null else selected_unit
+	if builder == null or not MultiPlayerManager.is_local_owner(builder):
 		return
-	if not selected_unit.has_method("get_buildable_buildings"):
+	if not builder.has_method("get_buildable_buildings"):
 		return
+	selected_unit = builder
+	_notify_hud()
 	_placing_building_id = building_id
 	_ensure_placement_ghost()
 	print("Placing foundation: ", building_id)
@@ -95,6 +108,14 @@ func _update_placement_ghost() -> void:
 
 
 func _process(delta: float) -> void:
+	if _fp_mode:
+		_fp_move_cooldown = maxf(_fp_move_cooldown - delta, 0.0)
+		_update_first_person_view()
+		_handle_first_person_movement()
+		if _placing_building_id != "":
+			_update_placement_ghost()
+		return
+
 	_handle_keyboard_pan(delta)
 	if enable_edge_scroll and not _rotating:
 		_handle_edge_scroll(delta)
@@ -167,6 +188,16 @@ func _handle_edge_scroll(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_V or event.is_action("toggle_first_person"):
+			_toggle_first_person()
+			get_viewport().set_input_as_handled()
+			return
+		if _fp_mode and event.keycode == KEY_ESCAPE:
+			_exit_first_person()
+			get_viewport().set_input_as_handled()
+			return
+
 	# Cancel foundation placement with Escape / right-click.
 	if _placing_building_id != "" and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		cancel_building_placement()
@@ -175,6 +206,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	# Zoom with mouse wheel.
 	if event is InputEventMouseButton and event.pressed:
+		if _fp_mode and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_MIDDLE]:
+			get_viewport().set_input_as_handled()
+			return
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_zoom(-zoom_speed)
 			get_viewport().set_input_as_handled()
@@ -239,7 +273,89 @@ func _adjust_pitch(delta_rad: float) -> void:
 
 
 func _clamp_height() -> void:
+	if _fp_mode:
+		return
 	global_position.y = clampf(global_position.y, min_height, max_height)
+
+
+func _toggle_first_person() -> void:
+	if _fp_mode:
+		_exit_first_person()
+		return
+	if selected_unit == null or not is_instance_valid(selected_unit):
+		return
+	if not MultiPlayerManager.is_local_owner(selected_unit):
+		return
+	_enter_first_person(selected_unit)
+
+
+func _enter_first_person(unit: CharacterBody3D) -> void:
+	_fp_mode = true
+	_fp_unit = unit
+	selected_unit = unit
+	_rts_saved_transform = global_transform
+	_fp_last_move_target = unit.global_position
+	_notify_hud()
+	_update_first_person_view()
+
+
+func _exit_first_person() -> void:
+	if not _fp_mode:
+		return
+	_fp_mode = false
+	_fp_unit = null
+	_fp_move_cooldown = 0.0
+	global_transform = _rts_saved_transform
+	_rotating = false
+
+
+func _update_first_person_view() -> void:
+	if _fp_unit == null or not is_instance_valid(_fp_unit):
+		_exit_first_person()
+		return
+
+	global_position = _fp_unit.global_position + Vector3(0.0, fp_eye_height, 0.0)
+	rotation = Vector3(0.0, _fp_unit.global_rotation.y, 0.0)
+
+
+func _handle_first_person_movement() -> void:
+	if _fp_unit == null or not is_instance_valid(_fp_unit):
+		return
+	if not MultiPlayerManager.is_local_owner(_fp_unit):
+		return
+
+	var input_vector := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	if input_vector.length_squared() < 0.01:
+		return
+
+	var forward := -global_transform.basis.z
+	forward.y = 0.0
+	if forward.length_squared() < 0.0001:
+		forward = Vector3.FORWARD
+	else:
+		forward = forward.normalized()
+	var right := global_transform.basis.x
+	right.y = 0.0
+	right = right.normalized()
+
+	var move_dir := (right * input_vector.x) + (forward * -input_vector.y)
+	if move_dir.length_squared() < 0.0001:
+		return
+	move_dir = move_dir.normalized()
+
+	var target := _fp_unit.global_position + move_dir * fp_move_lookahead
+	target.y = _fp_unit.global_position.y
+
+	if _fp_move_cooldown > 0.0 and _fp_last_move_target.distance_to(target) < 0.75:
+		return
+
+	_fp_move_cooldown = fp_move_command_interval
+	_fp_last_move_target = target
+	_send_command({
+		"unit_id": str(_fp_unit.name),
+		"type": "MOVE",
+		"target": target,
+	})
 
 
 func _handle_selection(mouse_pos: Vector2) -> void:
@@ -247,6 +363,8 @@ func _handle_selection(mouse_pos: Vector2) -> void:
 	if not result.is_empty():
 		var building := _resolve_building_from_collider(result.collider)
 		if building != null:
+			if _fp_mode:
+				_exit_first_person()
 			selected_building = building
 			selected_unit = null
 			cancel_building_placement()
@@ -255,9 +373,11 @@ func _handle_selection(mouse_pos: Vector2) -> void:
 
 		if result.collider is CharacterBody3D:
 			var unit_hit = result.collider
+			if _fp_mode and unit_hit != _fp_unit:
+				_exit_first_person()
 			selected_unit = unit_hit
 			selected_building = null
-			if unit_hit.is_multiplayer_authority():
+			if MultiPlayerManager.is_local_owner(unit_hit):
 				print("Selected my unit: ", selected_unit.name)
 			else:
 				print("Inspecting enemy unit: ", selected_unit.name)
@@ -265,6 +385,8 @@ func _handle_selection(mouse_pos: Vector2) -> void:
 			_notify_hud()
 			return
 
+	if _fp_mode:
+		_exit_first_person()
 	selected_unit = null
 	selected_building = null
 	print("Deselected")
@@ -273,7 +395,8 @@ func _handle_selection(mouse_pos: Vector2) -> void:
 
 
 func _handle_foundation_placement(mouse_pos: Vector2) -> void:
-	if selected_unit == null or not selected_unit.is_multiplayer_authority():
+	var builder := _fp_unit if _fp_mode and _fp_unit != null else selected_unit
+	if builder == null or not MultiPlayerManager.is_local_owner(builder):
 		cancel_building_placement()
 		return
 	var result = _get_raycast_result(mouse_pos)
@@ -281,7 +404,7 @@ func _handle_foundation_placement(mouse_pos: Vector2) -> void:
 		return
 
 	var cmd = {
-		"unit_id": str(selected_unit.name),
+		"unit_id": str(builder.name),
 		"type": "PLACE_FOUNDATION",
 		"building_type": _placing_building_id,
 		"target": result.position,
@@ -291,40 +414,39 @@ func _handle_foundation_placement(mouse_pos: Vector2) -> void:
 
 
 func _handle_movement(mouse_pos: Vector2) -> void:
-	# Only issue orders for units we actually control.
-	if selected_unit == null or not selected_unit.is_multiplayer_authority():
+	var mover := _fp_unit if _fp_mode and _fp_unit != null else selected_unit
+	if mover == null or not MultiPlayerManager.is_local_owner(mover):
 		return
 	var result = _get_raycast_result(mouse_pos)
 	if result.is_empty():
 		return
 
 	var building := _resolve_building_from_collider(result.collider)
-	if building != null and _can_villager_build_selected(building):
+	if building != null and _can_villager_build(mover, building):
 		_send_command({
-			"unit_id": str(selected_unit.name),
+			"unit_id": str(mover.name),
 			"type": "BUILD",
 			"building_id": str(building.name),
 		})
 		return
 
 	var cmd = {
-		# Node name is unique per unit (e.g. "1_villager") — peer authority is shared by many units.
-		"unit_id": str(selected_unit.name),
+		"unit_id": str(mover.name),
 		"type": "MOVE",
 		"target": result.position
 	}
 	_send_command(cmd)
 
 
-func _can_villager_build_selected(building: Node) -> bool:
-	if selected_unit == null or building == null:
+func _can_villager_build(unit: Node, building: Node) -> bool:
+	if unit == null or building == null:
 		return false
-	if str(selected_unit.unit_type) != "villager":
+	if str(unit.unit_type) != "villager":
 		return false
 	if bool(building.is_complete):
 		return false
 
-	var owner_peer := int(selected_unit.owner_id) if int(selected_unit.owner_id) != 0 else selected_unit.get_multiplayer_authority()
+	var owner_peer := int(unit.owner_id) if int(unit.owner_id) != 0 else unit.get_multiplayer_authority()
 	return int(building.owner_id) == owner_peer
 
 
@@ -339,7 +461,7 @@ func _resolve_building_from_collider(collider: Object) -> Node:
 
 # Routes through RPC when networked; calls locally when offline.
 func _send_command(cmd: Dictionary) -> void:
-	if multiplayer.multiplayer_peer == null:
+	if not MultiPlayerManager.is_network_active():
 		SimulationManager.server_receive_command(cmd)
 	else:
 		SimulationManager.server_receive_command.rpc(cmd)

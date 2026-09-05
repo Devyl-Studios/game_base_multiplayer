@@ -9,6 +9,9 @@ var buildings_container: Node3D = null
 
 const BUILDING_SCENE := preload("res://src/Buildings/Building.tscn")
 const UNIT_SCENE := preload("res://src/Units/Unit.tscn")
+const SPAWN_RING_RADIUS := 2.5
+const SPAWN_SLOT_SPACING := 1.6
+const SPAWN_Y := 3.0
 var _next_building_serial: int = 1
 
 func register_units_container(node: Node3D):
@@ -26,6 +29,7 @@ func reset_match(server_tick: int) -> void:
 	current_tick = server_tick
 	command_buffer.clear()
 	_next_building_serial = 1
+	PlayerState.reset_all()
 
 
 func _ready():
@@ -94,8 +98,41 @@ func _apply_train_unit(cmd: Dictionary) -> void:
 		return
 
 	var civ_id := MultiPlayerManager.get_civilization_for_peer(owner_peer)
-	var spawn_pos := building.global_position + Vector3(2.5, 0.0, 0.0)
+	var spawn_pos := _find_spawn_position_near_building(building)
 	_spawn_unit(owner_peer, unit_type, civ_id, spawn_pos)
+
+
+func _find_spawn_position_near_building(building: Node3D) -> Vector3:
+	var base_global := building.global_position + Vector3(SPAWN_RING_RADIUS, SPAWN_Y, 0.0)
+	var min_sep := 1.4
+
+	for slot in range(16):
+		var ring_index := int(slot / 8.0)
+		var angle_index := slot % 8
+		var angle := (float(angle_index) / 8.0) * TAU
+		var ring_offset := float(ring_index) * SPAWN_SLOT_SPACING
+		var candidate_global := base_global + Vector3(cos(angle), 0.0, sin(angle)) * ring_offset
+		if _is_spawn_clear(candidate_global, min_sep):
+			if units_container != null:
+				return units_container.to_local(candidate_global)
+			return candidate_global
+
+	if units_container != null:
+		return units_container.to_local(base_global)
+	return base_global
+
+
+func _is_spawn_clear(pos: Vector3, min_sep: float) -> bool:
+	if units_container == null:
+		return true
+	for child in units_container.get_children():
+		var unit := child as Node3D
+		if unit == null:
+			continue
+		var flat := Vector2(unit.global_position.x - pos.x, unit.global_position.z - pos.z)
+		if flat.length() < min_sep:
+			return false
+	return true
 
 
 func _spawn_unit(owner_peer: int, unit_type: String, civ_id: String, position: Vector3) -> void:
@@ -109,7 +146,7 @@ func _spawn_unit(owner_peer: int, unit_type: String, civ_id: String, position: V
 	}
 
 	var spawner := get_tree().root.find_child("MultiplayerSpawner", true, false) as MultiplayerSpawner
-	if spawner != null and multiplayer.multiplayer_peer != null:
+	if spawner != null and MultiPlayerManager.is_network_active():
 		spawner.spawn(spawn_data)
 		return
 
@@ -220,7 +257,7 @@ func _find_unit(unit_id: String) -> Node:
 
 @rpc("any_peer", "call_local", "reliable")
 func server_receive_command(cmd):
-	var offline := multiplayer.multiplayer_peer == null
+	var offline := not MultiPlayerManager.is_network_active()
 	if not offline and not MultiPlayerManager.is_hosting():
 		return
 	cmd["tick"] = current_tick + 5

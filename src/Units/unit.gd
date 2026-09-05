@@ -397,7 +397,7 @@ func handle_rotation(delta: float):
 
 # Avoidance callback — only the server applies this path; clients follow synced position.
 func _on_navigation_agent_3d_velocity_computed(safe_velocity: Vector3) -> void:
-	if not multiplayer.is_server():
+	if not MultiPlayerManager.is_offline_or_server():
 		return
 
 	velocity.x = safe_velocity.x

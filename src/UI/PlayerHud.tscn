@@ -25,6 +25,91 @@ grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("1_hud")
 
+[node name="TopBar" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 8.0
+offset_top = 8.0
+offset_right = -8.0
+offset_bottom = 48.0
+grow_horizontal = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="Margin" type="MarginContainer" parent="TopBar"]
+layout_mode = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 12
+theme_override_constants/margin_bottom = 6
+
+[node name="HBox" type="HBoxContainer" parent="TopBar/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="CivLabel" type="Label" parent="TopBar/Margin/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.82, 0.78, 0.58, 1)
+theme_override_font_sizes/font_size = 15
+text = "Iron Kingdom"
+
+[node name="Sep1" type="VSeparator" parent="TopBar/Margin/HBox"]
+layout_mode = 2
+
+[node name="FoodLabel" type="Label" parent="TopBar/Margin/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.82, 0.35, 1)
+theme_override_font_sizes/font_size = 15
+text = "Food: 200"
+
+[node name="WoodLabel" type="Label" parent="TopBar/Margin/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72, 0.55, 0.32, 1)
+theme_override_font_sizes/font_size = 15
+text = "Wood: 200"
+
+[node name="GoldLabel" type="Label" parent="TopBar/Margin/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.85, 0.4, 1)
+theme_override_font_sizes/font_size = 15
+text = "Gold: 100"
+
+[node name="StoneLabel" type="Label" parent="TopBar/Margin/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.75, 0.78, 1)
+theme_override_font_sizes/font_size = 15
+text = "Stone: 150"
+
+[node name="Sep2" type="VSeparator" parent="TopBar/Margin/HBox"]
+layout_mode = 2
+
+[node name="PopulationLabel" type="Label" parent="TopBar/Margin/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.85, 0.92, 0.8, 1)
+theme_override_font_sizes/font_size = 15
+text = "Pop: 0 / 5"
+
+[node name="HousingLabel" type="Label" parent="TopBar/Margin/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.82, 0.95, 1)
+theme_override_font_sizes/font_size = 15
+text = "Housing: 5"
+
+[node name="Sep3" type="VSeparator" parent="TopBar/Margin/HBox"]
+layout_mode = 2
+
+[node name="AmenitiesLabel" type="Label" parent="TopBar/Margin/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.65, 0.88, 0.92, 1)
+theme_override_font_sizes/font_size = 15
+text = "Amenities: 1"
+
+[node name="HappinessLabel" type="Label" parent="TopBar/Margin/HBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.92, 0.65, 1)
+theme_override_font_sizes/font_size = 15
+text = "Content"
+
 [node name="BottomBar" type="HBoxContainer" parent="."]
 layout_mode = 1
 anchors_preset = 12
@@ -170,11 +255,6 @@ layout_mode = 2
 theme_override_colors/font_color = Color(0.75, 0.72, 0.55, 1)
 theme_override_font_sizes/font_size = 14
 text = "Train"
-
-[node name="PopulationLabel" type="Label" parent="BottomBar/SelectionPanel/Margin/VBox/TrainMenu"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.7, 0.85, 0.7, 1)
-text = "Population: 0 / 5"
 
 [node name="TrainButtons" type="HBoxContainer" parent="BottomBar/SelectionPanel/Margin/VBox/TrainMenu"]
 layout_mode = 2
