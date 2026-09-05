@@ -5,13 +5,16 @@ extends Node
 
 const BUILDING_TOWN_HALL := "town_hall"
 const BUILDING_HOUSE := "house"
+const BUILDING_STONE_WALL := "stone_wall"
 
 const ROLE_TOWN_HALL := "town_hall"
 const ROLE_HOUSE := "house"
+const ROLE_WALL := "wall"
 
 const COMMON_BUILDINGS: Array[String] = [
 	BUILDING_TOWN_HALL,
 	BUILDING_HOUSE,
+	BUILDING_STONE_WALL,
 ]
 
 const BUILDINGS := {
@@ -38,6 +41,18 @@ const BUILDINGS := {
 		"population_bonus": TownState.POP_PER_HOUSE,
 		"requires_town_hall": true,
 	},
+	BUILDING_STONE_WALL: {
+		"id": BUILDING_STONE_WALL,
+		"display_name": "Stone Wall",
+		"description": "Drag to draw a freehand stone wall.",
+		"role": ROLE_WALL,
+		"procedural": "stone_wall",
+		"wall_width": 0.55,
+		"wall_height": 1.2,
+		"sample_spacing": 0.35,
+		"buildable_by": ["villager"],
+		"requires_town_hall": true,
+	},
 }
 
 
@@ -61,6 +76,10 @@ func get_display_name(building_id: String) -> String:
 
 func get_role(building_id: String) -> String:
 	return str(get_building(building_id).get("role", ""))
+
+
+func is_wall(building_id: String) -> bool:
+	return get_role(building_id) == ROLE_WALL
 
 
 # Whether this player may place this building type right now.

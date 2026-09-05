@@ -8,6 +8,7 @@ var units_container: Node3D = null
 var buildings_container: Node3D = null
 
 const BUILDING_SCENE := preload("res://src/Buildings/Building.tscn")
+const WALL_SCENE := preload("res://src/Buildings/WallPath.tscn")
 const UNIT_SCENE := preload("res://src/Units/Unit.tscn")
 const SPAWN_RING_RADIUS := 2.5
 const SPAWN_SLOT_SPACING := 1.6
@@ -59,6 +60,8 @@ func apply_command(cmd: Dictionary):
 	match cmd_type:
 		"PLACE_FOUNDATION":
 			_apply_place_foundation(cmd)
+		"PLACE_WALL":
+			_apply_place_wall(cmd)
 		"BUILD":
 			_apply_build_command(cmd)
 		"TRAIN_UNIT":
@@ -243,6 +246,56 @@ func _apply_place_foundation(cmd: Dictionary) -> void:
 		unit.set_movement_target(building.global_position)
 
 
+func _apply_place_wall(cmd: Dictionary) -> void:
+	if buildings_container == null:
+		print("SimulationManager: no buildings_container registered!")
+		return
+
+	var unit = _find_unit(str(cmd.get("unit_id", "")))
+	if unit == null:
+		print("SimulationManager: builder unit not found for id ", cmd.get("unit_id", ""))
+		return
+
+	if str(unit.unit_type) != CivilizationCatalog.UNIT_VILLAGER:
+		return
+
+	var building_type := str(cmd.get("building_type", BuildingCatalog.BUILDING_STONE_WALL))
+	if not BuildingCatalog.is_wall(building_type):
+		print("SimulationManager: not a wall type ", building_type)
+		return
+	if BuildingCatalog.get_building(building_type).is_empty():
+		print("SimulationManager: unknown building_type ", building_type)
+		return
+
+	var civ_id := str(unit.civilization_id) if unit.civilization_id != "" else CivilizationCatalog.DEFAULT_CIV_ID
+	var allowed_ids: Array = CivilizationCatalog.get_available_building_ids(civ_id)
+	if str(building_type) not in allowed_ids:
+		print("SimulationManager: building ", building_type, " not available to civ ", civ_id)
+		return
+
+	var owner_peer := int(unit.owner_id) if int(unit.owner_id) != 0 else unit.get_multiplayer_authority()
+	if not BuildingCatalog.can_player_place(building_type, owner_peer):
+		print("SimulationManager: cannot place ", building_type, " for peer ", owner_peer)
+		return
+
+	var points := StoneWallMesher.normalize_points(cmd.get("points", []))
+	if points.size() < 2 or StoneWallMesher.path_length(points) < StoneWallMesher.MIN_PATH_LENGTH:
+		print("SimulationManager: wall path too short")
+		return
+
+	var building_name := str(cmd.get("building_id", "b_%d" % current_tick))
+	var wall = WALL_SCENE.instantiate()
+	wall.name = building_name
+	buildings_container.add_child(wall)
+	if wall.has_method("setup_from_points"):
+		wall.setup_from_points(points, owner_peer, true, building_type)
+
+	if unit.has_method("assign_build_task"):
+		unit.assign_build_task(wall)
+	else:
+		unit.set_movement_target(wall.get_touch_position() if wall.has_method("get_touch_position") else wall.global_position)
+
+
 func _find_unit(unit_id: String) -> Node:
 	var unit = units_container.get_node_or_null(unit_id)
 	if unit:
@@ -261,7 +314,8 @@ func server_receive_command(cmd):
 	if not offline and not MultiPlayerManager.is_hosting():
 		return
 	cmd["tick"] = current_tick + 5
-	if not cmd.has("building_id") and str(cmd.get("type", "")) == "PLACE_FOUNDATION":
+	var cmd_type := str(cmd.get("type", ""))
+	if not cmd.has("building_id") and cmd_type in ["PLACE_FOUNDATION", "PLACE_WALL"]:
 		cmd["building_id"] = "b_%d_%d" % [current_tick, _next_building_serial]
 		_next_building_serial += 1
 	if offline:

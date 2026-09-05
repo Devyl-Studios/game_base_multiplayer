@@ -42,11 +42,20 @@ var _last_mouse_pos: Vector2 = Vector2.ZERO
 var _placing_building_id: String = ""
 var _placement_ghost: MeshInstance3D = null
 
+# Tiny Glade–style wall stroke (draw while LMB held).
+var _wall_drawing: bool = false
+var _wall_stroke_points: PackedVector3Array = PackedVector3Array()
+var _wall_preview_mat: StandardMaterial3D = null
+
 
 # Push selection into every PlayerHud in the scene (one HUD per local view).
 func _notify_hud() -> void:
 	get_tree().call_group("player_hud", "set_selected_unit", selected_unit)
 	get_tree().call_group("player_hud", "set_selected_building", selected_building)
+
+
+func _is_placing_wall() -> bool:
+	return BuildingCatalog.is_wall(_placing_building_id)
 
 
 func begin_building_placement(building_id: String) -> void:
@@ -58,12 +67,16 @@ func begin_building_placement(building_id: String) -> void:
 	selected_unit = builder
 	_notify_hud()
 	_placing_building_id = building_id
+	_wall_drawing = false
+	_wall_stroke_points = PackedVector3Array()
 	_ensure_placement_ghost()
 	print("Placing foundation: ", building_id)
 
 
 func cancel_building_placement() -> void:
 	_placing_building_id = ""
+	_wall_drawing = false
+	_wall_stroke_points = PackedVector3Array()
 	_clear_placement_ghost()
 
 
@@ -74,19 +87,24 @@ func _ensure_placement_ghost() -> void:
 		return
 
 	_placement_ghost = MeshInstance3D.new()
-	var mesh_path := str(def.get("mesh_path", ""))
-	if mesh_path != "" and ResourceLoader.exists(mesh_path):
-		_placement_ghost.mesh = load(mesh_path)
-	_placement_ghost.scale = def.get("scale", Vector3.ONE)
+	_wall_preview_mat = StandardMaterial3D.new()
+	_wall_preview_mat.albedo_color = Color(0.4, 0.85, 0.45, 0.45)
+	_wall_preview_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_wall_preview_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.4, 0.85, 0.45, 0.4)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var texture_path := str(def.get("texture_path", ""))
-	if texture_path != "" and ResourceLoader.exists(texture_path):
-		mat.albedo_texture = load(texture_path)
-	_placement_ghost.material_override = mat
+	if _is_placing_wall():
+		_placement_ghost.material_override = _wall_preview_mat
+		_placement_ghost.visible = false
+	else:
+		var mesh_path := str(def.get("mesh_path", ""))
+		if mesh_path != "" and ResourceLoader.exists(mesh_path):
+			_placement_ghost.mesh = load(mesh_path)
+		_placement_ghost.scale = def.get("scale", Vector3.ONE)
+		var texture_path := str(def.get("texture_path", ""))
+		if texture_path != "" and ResourceLoader.exists(texture_path):
+			_wall_preview_mat.albedo_texture = load(texture_path)
+		_placement_ghost.material_override = _wall_preview_mat
+
 	get_tree().current_scene.add_child(_placement_ghost)
 
 
@@ -94,17 +112,92 @@ func _clear_placement_ghost() -> void:
 	if _placement_ghost != null and is_instance_valid(_placement_ghost):
 		_placement_ghost.queue_free()
 	_placement_ghost = null
+	_wall_preview_mat = null
 
 
 func _update_placement_ghost() -> void:
 	if _placement_ghost == null or not is_instance_valid(_placement_ghost):
+		return
+	if _is_placing_wall():
+		if _wall_drawing:
+			_remesh_wall_preview()
 		return
 	var result := _get_raycast_result(get_viewport().get_mouse_position())
 	if result.is_empty():
 		_placement_ghost.visible = false
 		return
 	_placement_ghost.visible = true
-	_placement_ghost.global_position = Vector3(result.position.x, 0.5, result.position.z)
+	_placement_ghost.global_position = Vector3(result.position.x, StoneWallMesher.GROUND_Y, result.position.z)
+
+
+func _remesh_wall_preview() -> void:
+	if _placement_ghost == null or not is_instance_valid(_placement_ghost):
+		return
+	if _wall_stroke_points.size() < 2:
+		_placement_ghost.visible = false
+		return
+	var def := BuildingCatalog.get_building(_placing_building_id)
+	var width := float(def.get("wall_width", StoneWallMesher.DEFAULT_WIDTH))
+	var height := float(def.get("wall_height", StoneWallMesher.DEFAULT_HEIGHT))
+	var spacing := float(def.get("sample_spacing", StoneWallMesher.DEFAULT_SPACING))
+	var built := StoneWallMesher.build(_wall_stroke_points, width, height, spacing, 0)
+	var mesh: ArrayMesh = built.get("mesh")
+	if mesh == null:
+		_placement_ghost.visible = false
+		return
+	_placement_ghost.mesh = mesh
+	_placement_ghost.global_position = Vector3.ZERO
+	_placement_ghost.visible = true
+
+
+func _append_wall_stroke_point(world_pos: Vector3) -> void:
+	var def := BuildingCatalog.get_building(_placing_building_id)
+	var spacing := float(def.get("sample_spacing", StoneWallMesher.DEFAULT_SPACING))
+	var p := StoneWallMesher.flatten_point(world_pos)
+	if _wall_stroke_points.is_empty():
+		_wall_stroke_points.append(p)
+		return
+	var last: Vector3 = _wall_stroke_points[_wall_stroke_points.size() - 1]
+	if Vector2(p.x - last.x, p.z - last.z).length() >= spacing * 0.85:
+		_wall_stroke_points.append(p)
+		_remesh_wall_preview()
+
+
+func _begin_wall_stroke(mouse_pos: Vector2) -> void:
+	var result := _get_raycast_result(mouse_pos)
+	if result.is_empty():
+		return
+	_wall_drawing = true
+	_wall_stroke_points = PackedVector3Array()
+	_append_wall_stroke_point(result.position)
+	_remesh_wall_preview()
+
+
+func _finish_wall_stroke() -> void:
+	if not _wall_drawing:
+		return
+	_wall_drawing = false
+	var path_len := StoneWallMesher.path_length(_wall_stroke_points)
+	if _wall_stroke_points.size() < 2 or path_len < StoneWallMesher.MIN_PATH_LENGTH:
+		_wall_stroke_points = PackedVector3Array()
+		if _placement_ghost != null:
+			_placement_ghost.visible = false
+		return
+
+	var builder := _fp_unit if _fp_mode and _fp_unit != null else selected_unit
+	if builder == null or not MultiPlayerManager.is_local_owner(builder):
+		_wall_stroke_points = PackedVector3Array()
+		cancel_building_placement()
+		return
+
+	_send_command({
+		"unit_id": str(builder.name),
+		"type": "PLACE_WALL",
+		"building_type": _placing_building_id,
+		"points": StoneWallMesher.points_to_array(_wall_stroke_points),
+	})
+	_wall_stroke_points = PackedVector3Array()
+	cancel_building_placement()
 
 
 func _process(delta: float) -> void:
@@ -113,7 +206,10 @@ func _process(delta: float) -> void:
 		_update_first_person_view()
 		_handle_first_person_movement()
 		if _placing_building_id != "":
-			_update_placement_ghost()
+			if _wall_drawing:
+				_sample_wall_stroke_at_cursor()
+			else:
+				_update_placement_ghost()
 		return
 
 	_handle_keyboard_pan(delta)
@@ -121,8 +217,17 @@ func _process(delta: float) -> void:
 		_handle_edge_scroll(delta)
 	_clamp_height()
 	if _placing_building_id != "":
-		_update_placement_ghost()
+		if _wall_drawing:
+			_sample_wall_stroke_at_cursor()
+		else:
+			_update_placement_ghost()
 
+
+func _sample_wall_stroke_at_cursor() -> void:
+	var result := _get_raycast_result(get_viewport().get_mouse_position())
+	if result.is_empty():
+		return
+	_append_wall_stroke_point(result.position)
 
 func _handle_keyboard_pan(delta: float) -> void:
 	# Input vectors: x = right-left, y = back-forward (matches project input map).
@@ -225,10 +330,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 
-		# LEFT CLICK: place foundation, or select a unit
+		# LEFT CLICK: place foundation, start wall stroke, or select a unit
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if _placing_building_id != "":
-				_handle_foundation_placement(event.position)
+				if _is_placing_wall():
+					_begin_wall_stroke(event.position)
+				else:
+					_handle_foundation_placement(event.position)
 			else:
 				_handle_selection(event.position)
 
@@ -241,6 +349,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_handle_movement(event.position)
 
 	if event is InputEventMouseButton and not event.pressed:
+		if event.button_index == MOUSE_BUTTON_LEFT and _wall_drawing:
+			_finish_wall_stroke()
+			get_viewport().set_input_as_handled()
+			return
 		if event.button_index == MOUSE_BUTTON_MIDDLE:
 			_rotating = false
 			get_viewport().set_input_as_handled()

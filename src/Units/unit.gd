@@ -202,7 +202,13 @@ func _is_owned_incomplete_foundation(building: Node) -> bool:
 
 # Horizontal distance from a world point to the building's outer footprint (not its pivot).
 func _distance_to_building_edge(building: Node3D, world_pos: Vector3) -> float:
-	var to_center: Vector3 = building.global_position - world_pos
+	if building.has_method("distance_from_edge"):
+		return float(building.distance_from_edge(world_pos))
+
+	var center: Vector3 = building.global_position
+	if building.has_method("get_touch_position"):
+		center = building.get_touch_position()
+	var to_center: Vector3 = center - world_pos
 	to_center.y = 0.0
 	var radius := 0.0
 	if building.has_method("get_horizontal_radius"):

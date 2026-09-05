@@ -231,6 +231,8 @@ func _refresh_building_vitals(vitals: Dictionary) -> void:
 	if bool(vitals.get("is_house", false)):
 		var bonus := int(vitals.get("population_bonus", TownState.POP_PER_HOUSE))
 		unit_class_label.text = "%s — +%d pop cap" % [vitals.get("status", ""), bonus]
+	elif bool(vitals.get("is_wall", false)):
+		unit_class_label.text = str(vitals.get("status", "Wall"))
 
 
 func _refresh_build_menu(unit: Node3D) -> void:
