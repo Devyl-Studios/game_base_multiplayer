@@ -22,8 +22,13 @@ CivilizationCatalog="*res://src/Data/CivilizationCatalog.gd"
 TownState="*res://src/Data/TownState.gd"
 PlayerState="*res://src/Data/PlayerState.gd"
 BuildingCatalog="*res://src/Data/BuildingCatalog.gd"
+MapCatalog="*res://src/Data/MapCatalog.gd"
 MultiPlayerManager="*res://src/Utils/multi_player_manager.gd"
 SimulationManager="*res://src/Utils/SimulationManager.gd"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/terrain_3d/plugin.cfg")
 
 [input]
 

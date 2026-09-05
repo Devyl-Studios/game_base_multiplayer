@@ -40,6 +40,12 @@ var _selected_unit: Node3D = null
 var _selected_building: Node3D = null
 
 
+func set_map_half_size(half: Vector2) -> void:
+	map_half_size = half
+	if minimap != null:
+		minimap.map_half_size = half
+
+
 func _ready() -> void:
 	add_to_group("player_hud")
 	_ensure_civ_label()

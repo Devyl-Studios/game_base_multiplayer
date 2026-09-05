@@ -44,3 +44,19 @@ offset_top = 41.0
 offset_right = 705.0
 offset_bottom = 77.0
 text = "DS STRAT"
+
+[node name="MapRow" type="HBoxContainer" parent="."]
+layout_mode = 0
+offset_left = 360.0
+offset_top = 320.0
+offset_right = 860.0
+offset_bottom = 360.0
+theme_override_constants/separation = 12
+
+[node name="MapLabel" type="Label" parent="MapRow"]
+layout_mode = 2
+text = "Map"
+
+[node name="MapOption" type="OptionButton" parent="MapRow"]
+layout_mode = 2
+size_flags_horizontal = 3

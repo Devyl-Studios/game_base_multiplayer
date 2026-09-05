@@ -1,4 +1,4 @@
-[gd_scene load_steps=8 format=3 uid="uid://cf4ypyvw45qlw"]
+[gd_scene load_steps=9 format=3 uid="uid://cf4ypyvw45qlw"]
 
 [ext_resource type="Script" uid="uid://b47lnpugamql7" path="res://src/units_container.gd" id="2_5qjmp"]
 [ext_resource type="Script" uid="uid://dyvgayp627r4n" path="res://src/Scripts/camera_3d.gd" id="2_hk4rc"]
@@ -6,19 +6,19 @@
 [ext_resource type="PackedScene" uid="uid://qoslefpgi73t" path="res://src/Units/Unit.tscn" id="4_vjwby"]
 [ext_resource type="PackedScene" uid="uid://bqplayerhudscene" path="res://src/UI/PlayerHud.tscn" id="5_hud"]
 [ext_resource type="Script" path="res://src/buildings_container.gd" id="6_buildings"]
+[ext_resource type="Script" path="res://src/Scripts/match_map_loader.gd" id="7_map_loader"]
 
 [sub_resource type="NavigationMesh" id="NavigationMesh_4gxt3"]
 vertices = PackedVector3Array(-10, 1, -14, -10, 1, 14, 10, 1, 14, 10, 1, -14)
 polygons = [PackedInt32Array(3, 2, 0), PackedInt32Array(0, 2, 1)]
 
 [node name="Main" type="Node3D"]
+script = ExtResource("7_map_loader")
+
+[node name="MapMount" type="Node3D" parent="."]
 
 [node name="NavigationRegion3D" type="NavigationRegion3D" parent="."]
 navigation_mesh = SubResource("NavigationMesh_4gxt3")
-
-[node name="CSGBox3D" type="CSGBox3D" parent="NavigationRegion3D"]
-use_collision = true
-size = Vector3(21, 1, 29)
 
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.86602545, 0.5000001, 0, -0.5000001, 0.86602545, 0, 23, 32)

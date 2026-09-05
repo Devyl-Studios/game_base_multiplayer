@@ -234,9 +234,16 @@ func start_multiplayer_game() -> void:
 	stop_lobby_discovery()
 	# Push latest cosmetic names again so mid-game HUD look-ups work on all peers.
 	_refresh_lobby_roster()
+	# All peers load the same map the host selected.
+	sync_selected_map.rpc(MapCatalog.selected_map_id)
 	# Start every peer at tick 0 with a clean command buffer.
 	SimulationManager.reset_match.rpc(0)
 	_load_game_scene.rpc()
+
+
+@rpc("authority", "call_local", "reliable")
+func sync_selected_map(map_id: String) -> void:
+	MapCatalog.set_selected_map(map_id)
 
 
 @rpc("authority", "call_local", "reliable")

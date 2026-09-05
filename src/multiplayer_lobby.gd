@@ -4,6 +4,7 @@ extends Control
 
 @onready var username_input: LineEdit = $HBox/VBoxContainer/UsernameRow/UsernameInput
 @onready var civ_option: OptionButton = $HBox/VBoxContainer/CivRow/CivOption
+@onready var map_option: OptionButton = $HBox/VBoxContainer/MapRow/MapOption
 @onready var civ_details_title: Label = $HBox/CivDetailsPanel/CivDetailsMargin/CivDetailsVBox/CivDetailsTitle
 @onready var civ_details_tagline: Label = $HBox/CivDetailsPanel/CivDetailsMargin/CivDetailsVBox/CivDetailsTagline
 @onready var civ_details_body: RichTextLabel = $HBox/CivDetailsPanel/CivDetailsMargin/CivDetailsVBox/CivDetailsBody
@@ -26,6 +27,7 @@ var _discovered_games: Array = []
 var _suppress_field_signals: bool = false
 # OptionButton index -> civ id
 var _civ_ids: Array = []
+var _map_ids: Array = []
 
 
 func _ready() -> void:
@@ -37,6 +39,7 @@ func _ready() -> void:
 	back_button.focus_mode = Control.FOCUS_NONE
 
 	_populate_civilization_options()
+	_populate_map_options()
 
 	_set_fields_silently({
 		"username": MultiPlayerManager.local_username,
@@ -47,6 +50,7 @@ func _ready() -> void:
 	username_input.focus_exited.connect(_on_username_focus_exited)
 	username_input.text_submitted.connect(_on_username_submitted)
 	civ_option.item_selected.connect(_on_civ_selected)
+	map_option.item_selected.connect(_on_map_selected)
 	ip_input.text_changed.connect(_on_connection_fields_changed)
 	port_input.text_changed.connect(_on_connection_fields_changed)
 	host_button.pressed.connect(_on_host_pressed)
@@ -96,6 +100,28 @@ func _populate_civilization_options() -> void:
 		if civ_id == MultiPlayerManager.local_civilization_id:
 			selected_index = i
 	civ_option.select(selected_index)
+
+
+func _populate_map_options() -> void:
+	map_option.clear()
+	_map_ids.clear()
+	var selected_index := 0
+	var ids := MapCatalog.get_map_ids()
+	for i in ids.size():
+		var map_id := str(ids[i])
+		_map_ids.append(map_id)
+		var def := MapCatalog.get_map(map_id)
+		map_option.add_item(str(def.get("display_name", map_id)), i)
+		if map_id == MapCatalog.selected_map_id:
+			selected_index = i
+	map_option.select(selected_index)
+
+
+func _on_map_selected(index: int) -> void:
+	if index < 0 or index >= _map_ids.size():
+		return
+	# Host chooses the match map; clients still see the list but only host selection is used at Start.
+	MapCatalog.set_selected_map(str(_map_ids[index]))
 
 
 func _set_fields_silently(values: Dictionary) -> void:
@@ -267,8 +293,10 @@ func _update_connection_ui() -> void:
 	join_button.disabled = false
 	join_selected_button.disabled = false
 
-	# Only the host sees Start once fully connected.
-	start_button.visible = MultiPlayerManager.is_hosting()
+	# Only the host sees Start once fully connected; host also picks the map.
+	var hosting := MultiPlayerManager.is_hosting()
+	start_button.visible = hosting
+	map_option.disabled = MultiPlayerManager.is_in_lobby() and not hosting
 
 
 func _apply_connection_settings() -> void:

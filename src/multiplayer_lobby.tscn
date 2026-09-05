@@ -61,6 +61,18 @@ text = "Civilization"
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="MapRow" type="HBoxContainer" parent="HBox/VBoxContainer"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="MapLabel" type="Label" parent="HBox/VBoxContainer/MapRow"]
+layout_mode = 2
+text = "Map"
+
+[node name="MapOption" type="OptionButton" parent="HBox/VBoxContainer/MapRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+
 [node name="ConnectionRow" type="HBoxContainer" parent="HBox/VBoxContainer"]
 layout_mode = 2
 theme_override_constants/separation = 8

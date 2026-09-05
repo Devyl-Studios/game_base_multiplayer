@@ -1,4 +1,6 @@
-[gd_scene load_steps=8 format=3 uid="uid://bfntn6qxynjlk"]
+[gd_scene load_steps=9 format=3 uid="uid://bfntn6qxynjlk"]
+
+[ext_resource type="Script" path="res://src/Maps/custom_map_1.gd" id="1_map"]
 
 [sub_resource type="Gradient" id="Gradient_pnlg3"]
 offsets = PackedFloat32Array(0.2, 1)
@@ -40,6 +42,7 @@ _shader_parameters = {
 &"noise_texture": SubResource("NoiseTexture2D_fec70"),
 &"projection_threshold": null
 }
+world_background = 0
 show_checkered = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sdk48"]
@@ -64,9 +67,12 @@ lod0_range = 128.0
 mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_37p6j")])
 
 [node name="CustomMap1" type="Terrain3D"]
-debug_level = 1
+data_directory = "res://src/Maps/custom_map_1_data"
 material = SubResource("Terrain3DMaterial_8i66a")
 assets = SubResource("Terrain3DAssets_6kgfu")
+collision_layer = 1
+collision_mask = 1
 show_checkered = true
 top_level = true
+script = ExtResource("1_map")
 metadata/_edit_lock_ = true
