@@ -31,6 +31,7 @@ extends Control
 @onready var minimap: Control = $MinimapFrame/Minimap
 
 const PLURAL_NAMES := {"villager": "villagers", "archer": "archers"} # the others stay as they are
+const PAUSE_MENU_SCRIPT := preload("res://src/UI/pause_menu.gd")
 const MATCH_RESULT_SCRIPT := preload("res://src/UI/match_result.gd")
 
 var _civ_label: Label = null
@@ -75,6 +76,10 @@ func _ensure_civ_label() -> void:
 	_civ_label.add_theme_color_override("font_color", Color(0.75, 0.72, 0.55, 1))
 	vbox.add_child(_civ_label)
 	vbox.move_child(_civ_label, name_row.get_index() + 1)
+
+
+func open_pause_menu() -> void:
+	add_child(PAUSE_MENU_SCRIPT.new())
 
 
 func _on_match_ended(winner_id: int, opponent_left: bool) -> void:

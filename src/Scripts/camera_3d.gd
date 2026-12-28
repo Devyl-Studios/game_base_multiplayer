@@ -372,6 +372,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		cancel_building_placement()
 		get_viewport().set_input_as_handled()
 		return
+	if event.is_action_pressed("ui_cancel"):
+		_cancel_box()
+		_rotating = false
+		get_tree().call_group("player_hud", "open_pause_menu")
+		get_viewport().set_input_as_handled()
+		return
 
 	# Zoom with mouse wheel.
 	if event is InputEventMouseButton and event.pressed:
