@@ -2,8 +2,9 @@ extends SceneTree
 
 # Headless gameplay checks. Run one case at a time:
 #   godot --headless --path . --fixed-fps 60 -s tests/headless_test.gd -- <case> [map_id]
+# saves takes a third argument: the frame at which to save.
 # Cases: pathing, combat, wall, corners, slope, economy, group, input, starts, siege, defeat, upgrades,
-# farm, archer, counters, packs, menus, trees, forests, ground. Exit code 1 means a check failed.
+# farm, archer, counters, packs, menus, trees, forests, ground, saves, savefiles. Exit code 1 means a check failed.
 
 var case := "pathing"
 var map_id := "bumpy_hills"
@@ -798,6 +799,157 @@ func _case_ground(_t: int) -> bool:
 	loader.rebuild_navigation()
 	check("bare earth around a building", strength.call(1, ground(0, 0)) == 255)
 	return true
+
+
+# Everything at one moment that must be the same again, as lines of text.
+func _describe_match() -> PackedStringArray:
+	var state: Dictionary = root.get_node("SaveGames").capture()
+	state.erase("camera")
+	var lines := PackedStringArray()
+	for section in state:
+		if state[section] is Array:
+			for entry in state[section]:
+				for key in entry: lines.append("%s %s %s = %s" % [section, entry.name, key, var_to_str(entry[key])])
+		else:
+			for key in state[section] if state[section] is Dictionary else []: lines.append("%s %s = %s" % [section, key, var_to_str(state[section][key])])
+	return lines
+
+
+# Plays on from a saved moment, then loads it and plays the same stretch again. Any
+# difference is something that was not saved.
+func _case_saves(t: int) -> bool:
+	const PLAY_ON := 1200
+	var args := OS.get_cmdline_user_args()
+	var save_at := int(args[2]) if args.size() > 2 else 420 # any moment has to work
+	var saves = root.get_node("SaveGames")
+	if t == 0:
+		notes = {"runs": [], "orders": 0}
+		place("town_hall", 1, ground(8, -8)).name = "hall"
+		place("barracks", 1, ground(-8, -8)).name = "barracks"
+		place("house", 1, ground(14, 2)).name = "house"
+		place("archery_range", 1, ground(-14, 2)).name = "range"
+		place("farm", 1, ground(6, 6)).name = "farm"
+		place("house", -1, ground(-6, 10)).name = "enemy"
+		sim.spawn_wall("wall", "stone_wall", -1, StoneWallMesher.normalize_points([Vector3(-2, 0, 14), Vector3(5, 0, 14)]), false)
+		loader.rebuild_navigation()
+		root.get_node("TechState").complete(1, "loom")
+		for i in 6: sim.spawn_local_unit("v%d" % i, 1, "villager", "iron_kingdom", ground(i * 1.5 - 4, 0) + Vector3.UP * 0.1)
+		for i in 3: sim.spawn_local_unit("a%d" % i, 1, "archer", "iron_kingdom", ground(i * 2 - 8, 4) + Vector3.UP * 0.1)
+		for i in 2: sim.spawn_local_unit("e%d" % i, -1, "infantry", "iron_kingdom", ground(i * 2 - 8, 16) + Vector3.UP * 0.1)
+		for id in ["food", "wood", "gold", "stone"]: state.add_resource(1, id, 1500)
+		sim.resources_container.get_node("tree_0").take(40)
+		sim.resources_container.get_node("tree_2").take(1000)
+		send({"type": "GATHER", "unit_ids": ["v0", "v1"], "node_id": "tree_0"})
+		send({"type": "GATHER", "unit_ids": ["v2"], "node_id": "farm"})
+		send({"type": "GATHER", "unit_ids": ["v3"], "node_id": "gold_vein_0"})
+		send({"type": "ATTACK", "unit_ids": ["v4"], "target_id": "wall"})
+		send({"type": "ATTACK", "unit_ids": ["1_infantry"], "target_id": "enemy"})
+		send({"type": "RESEARCH", "building_id": "hall", "tech_id": "feudal_age", "owner_id": 1})
+		sim.tick_finished.connect(func(ticks):
+			if ticks == notes.get("save_tick", -100000) + 100:
+				notes.orders += 1
+				send({"type": "TRAIN_UNIT", "building_id": "hall", "unit_type": "villager", "owner_id": 1})
+				send({"type": "PLACE_FOUNDATION", "unit_id": "v5", "building_type": "house", "target": ground(0, -14)})
+				send({"type": "MOVE", "unit_ids": ["a0", "a1", "v4"], "target": ground(4, -4)})
+			if ticks == notes.get("save_tick", -100000) + PLAY_ON: notes.runs.append(_describe_match()))
+	if t == save_at - 2: # one order still on its way when the match is saved
+		send({"type": "MOVE", "unit_ids": ["v5"], "target": ground(12, 8)})
+	if t == save_at:
+		notes.arrows = sim._arrows.size()
+		notes.before = _describe_match()
+		notes.save_tick = sim.current_tick
+		var took := Time.get_ticks_msec()
+		var problem: String = saves.save("Test match")
+		check("saved", problem == "", problem)
+		print("  saving took %d ms" % (Time.get_ticks_msec() - took))
+	if notes.runs.size() == 1 and not notes.has("loaded_at"):
+		notes.loaded_at = t
+		var problem: String = saves.continue_single_player(saves.get_path_for("Test match"))
+		check("loading starts", problem == "", problem)
+	if notes.has("loaded_at") and t == notes.loaded_at + 3 and sim.is_running():
+		check("back at the saved moment", absi(sim.current_tick - notes.save_tick) <= 3, sim.current_tick - notes.save_tick)
+		check("felled tree is a log, a used up one a stump", sim.resources_container.get_node("tree_0")._log != null and sim.resources_container.get_node_or_null("tree_2") == null)
+		check("raiders are not doubled", sim.units_container.get_children().filter(func(u): return str(u.name).begins_with("raider")).size() <= 3)
+	if notes.runs.size() == 2:
+		check("the test gave its orders both times", notes.orders == 2)
+		var differences: Array = Array(notes.runs[0]).filter(func(line): return not line in notes.runs[1])
+		check("both runs end the same", differences.is_empty() and notes.runs[0].size() == notes.runs[1].size(), "%d of %d values differ" % [differences.size(), notes.runs[0].size()])
+		for line in differences.slice(0, 25): print("     ", line.left(200))
+		var moved: Array = Array(notes.before).filter(func(line): return not line in notes.runs[0])
+		check("and a lot happened meanwhile", moved.size() > 50, "%d values changed, %d arrows in the air when saved" % [moved.size(), notes.arrows])
+		return true
+	if t > 5000:
+		check("finished in time", false, [notes.runs.size(), sim.current_tick])
+		return true
+	return false
+
+
+# Broken, foreign and missing files are refused; the menus save, replace, load and delete.
+func _case_savefiles(t: int) -> bool:
+	var saves = root.get_node("SaveGames")
+	var hud = loader.get_node_or_null("PlayerHud")
+	var button := func(menu, text): return menu.find_children("*", "Button", true, false).filter(func(b): return b.text == text)[0]
+	match t:
+		0:
+			check("saved", saves.save("Good: one?") == "")
+			var path: String = saves.get_path_for("Good: one?")
+			check("safe file name", FileAccess.file_exists(path) and path.get_file().is_valid_filename(), path)
+			check("stays in its folder", saves.get_path_for("../../x").get_base_dir() == "user://saves", saves.get_path_for("../../x"))
+			check("needs a name", saves.save("  ") != "")
+			var bytes := FileAccess.get_file_as_bytes(path)
+			print("  file size %d KB" % (bytes.size() / 1024))
+			var spoiled := bytes.duplicate()
+			spoiled[-20] = spoiled[-20] ^ 255
+			var files := {"cut": bytes.slice(0, bytes.size() - 50), "short": bytes.slice(0, 40), "spoiled": spoiled, "empty": PackedByteArray(), "foreign": "hello, this is a text file, not a match".to_utf8_buffer()}
+			for id in files:
+				FileAccess.open(saves.get_path_for(id), FileAccess.WRITE).store_buffer(files[id])
+				check("refuses: " + id, saves.continue_single_player(saves.get_path_for(id)) != "", saves.read(saves.get_path_for(id)).problem)
+			check("refuses a missing file", saves.continue_single_player("user://saves/none.save") != "")
+			check("nothing pending", saves.pending.is_empty() and sim.is_running())
+			check("single-player saves are not offered in the lobby", saves.get_list(true).all(func(s): return s.problem != "") and saves.get_list(false).size() == 6)
+			for id in files: saves.delete(saves.get_path_for(id))
+			unit("1_villager").apply_damage(7.0)
+			hud.open_pause_menu()
+			button.call(hud.get_node("PauseMenu"), "Save game").pressed.emit()
+		3:
+			var menu = hud.get_node("PauseMenu/SavesMenu")
+			check("lists the old one", menu._list.item_count == 1 and menu._list.get_item_text(0).contains("Bumpy Hills"), menu._list.get_item_text(0))
+			menu._list.select(0)
+			menu._on_selected(0)
+			button.call(menu, "Save").pressed.emit()
+			check("asks before replacing", hud.get_node("PauseMenu").has_node("SavesMenu") and menu._confirm_button.text == "Replace the old one?")
+			menu._confirm_button.pressed.emit()
+		6:
+			check("saved and closed", not hud.has_node("PauseMenu/SavesMenu") and hud.get_node("PauseMenu")._panel.visible and "Game saved" in hud._notices.get_texts())
+			button.call(hud.get_node("PauseMenu"), "Load game").pressed.emit()
+			unit("1_infantry").apply_damage(9999.0)
+		9:
+			var menu = hud.get_node("PauseMenu/SavesMenu")
+			check("nothing to load until one is picked", menu._confirm_button.disabled)
+			menu._list.select(0)
+			menu._on_selected(0)
+			menu._confirm_button.pressed.emit()
+		30:
+			check("match is back and runs", not paused and sim.is_running() and sim.current_tick > 5 and not hud.has_node("PauseMenu"), sim.current_tick)
+			check("as it was saved", unit("1_infantry") != null and not unit("1_infantry").is_dead and unit("1_villager").health == unit("1_villager").max_health - 7.0)
+			check("starts with one army", sim.units_container.get_child_count() == 5, sim.units_container.get_child_count())
+			sim.current_tick = saves.AUTOSAVE_TICKS - 1
+		32:
+			check("saves by itself every few minutes", FileAccess.file_exists(saves.get_path_for(saves.AUTOSAVE_NAME)))
+			saves.delete(saves.get_path_for(saves.AUTOSAVE_NAME))
+			hud.open_pause_menu()
+			hud.get_node("PauseMenu")._leave()
+		40:
+			current_scene.load_button.pressed.emit()
+			var menu = current_scene.get_node("SavesMenu")
+			menu._list.select(0)
+			menu._on_selected(0)
+			menu._delete_button.pressed.emit()
+			check("asks before deleting", saves.get_list(false).size() == 1)
+			menu._delete_button.pressed.emit()
+			check("deleted", saves.get_list(false).is_empty() and menu._confirm_button.disabled)
+			return true
+	return false
 
 
 # Felling is only for show: the wood counts the same, and stumps are no resource.
