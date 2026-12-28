@@ -118,7 +118,7 @@ func _ready():
 	health = max_health
 	_post = global_position
 	_stuck_origin = global_position
-	_refresh_model()
+	refresh_model()
 
 
 # Called once per simulation tick on every peer — must stay deterministic.
@@ -676,7 +676,7 @@ func apply_unit_definition(civ_id: String, type_id: String) -> void:
 	unit_type = type_id if type_id != "" else UNIT_TYPE_VILLAGER
 	_load_stats()
 	health = max_health
-	_refresh_model()
+	refresh_model()
 
 
 # An upgrade finished: new stats now, and any extra health is added on top.
@@ -711,11 +711,11 @@ func on_selection_changed(selected_units: Array) -> void:
 	model.set_selected(self in selected_units)
 
 
-func _refresh_model() -> void:
+func refresh_model() -> void:
 	if not is_inside_tree() or model == null:
 		return # _ready() builds it once the unit is in the scene
 	var own := MultiPlayerManager.is_local_owner(self)
-	model.setup(unit_type, Color(0.35, 0.85, 1.0) if own else Color(0.95, 0.3, 0.22))
+	model.setup(unit_type, own)
 
 
 func _face(direction: Vector3, tick_delta: float) -> void:
@@ -729,8 +729,6 @@ func _face(direction: Vector3, tick_delta: float) -> void:
 func _update_model(ground_speed: float, tick_delta: float) -> void:
 	if is_dead:
 		return
-	if is_on_floor():
-		model.align_ring(get_floor_normal())
 	if ground_speed > 0.2:
 		model.show_activity(model.CLIP_RUN, ground_speed)
 	elif _gather_state == GatherState.HARVESTING and _is_harvestable(_gather_node):
