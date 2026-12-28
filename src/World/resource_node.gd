@@ -19,7 +19,7 @@ const KINDS := {
 	KIND_TREE: {
 		"display_name": "Tree",
 		"resource": "wood",
-		"amount": 400,
+		"amount": 100,
 		"radius": 0.5,
 		"click_height": 4.0,
 		"minimap_color": Color(0.2, 0.5, 0.2),
@@ -50,7 +50,7 @@ const KINDS := {
 const CLICK_LAYER := 2 # physics layer 2 (bit value)
 const APPROACH_MARGIN := 0.1
 const MIN_VISUAL_SCALE := 0.45
-const FELL_BELOW := 0.97 # share of the wood left when a tree comes down
+const FELL_BELOW := 0.9 # share of the wood left when a tree comes down
 const FALL_SEC := 1.3
 
 var kind: String = KIND_TREE
@@ -202,13 +202,12 @@ func _build_model(entry: Dictionary) -> void:
 				mesh.set_surface_override_material(surface, material)
 
 
-# With several groups of models, each side of the map gets one, so a forest has trees that
-# belong together. Which one also depends on the map.
+# With several groups of models, each forest gets one, so that its trees belong together. Which one also depends on the map.
 func _pick_group(models: Array) -> Array:
 	if not models[0] is Array:
 		return models
-	var side := 0 if position.x < 0.0 else 1
-	return models[(hash(MapCatalog.selected_map_id) + side) % models.size()]
+	var forest := (0 if position.x < 0.0 else 1) + (0 if position.length() < 34.0 else 1)
+	return models[(hash(MapCatalog.selected_map_id) + forest) % models.size()]
 
 
 # Purely for show: the tree topples away from whoever is chopping, then lies there as a log
