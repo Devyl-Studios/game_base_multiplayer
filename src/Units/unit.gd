@@ -54,6 +54,7 @@ const SEPARATION_SPEED := 2.0
 # A swing takes ATTACK_INTERVAL; damage lands at ATTACK_IMPACT, and only if the target is
 # still in reach with nothing solid in between at that moment.
 const MELEE_REACH := 0.9 # added to the unit's attack_range, centre to centre
+const SETTLED_REACH := 0.2
 const REACH_GRACE := 0.4 # extra reach at impact, so a tiny step back is not a dodge
 const MAX_REACH_HEIGHT := 1.6
 const ATTACK_INTERVAL := 1.3
@@ -514,7 +515,8 @@ func _update_combat(tick_delta: float) -> void:
 		_look_for_enemies(tick_delta)
 		return
 
-	if _can_hit(_attack_target, 0.0):
+	# Once in position, being nudged by a neighbour is no reason to walk again.
+	if _can_hit(_attack_target, 0.0 if is_moving() else SETTLED_REACH):
 		_stop_moving()
 		_face(_target_point(_attack_target) - global_position, tick_delta)
 		if _swing_time < 0.0:
