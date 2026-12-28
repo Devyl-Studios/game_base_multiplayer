@@ -140,6 +140,19 @@ const TECHS := {
 		"effects": [["archer", "armor", "add", 1.0], ["archer", "pierce_armor", "add", 2.0]],
 		"description": "Archers +1 armor, +2 pierce armor."},
 
+	# --- Archery Range ---
+	"crossbowman": {"name": "Crossbowman", "building": "archery_range", "age": 2,
+		"cost": {"food": 50, "gold": 30}, "time": 25.0,
+		"effects": [["archer", "max_health", "add", 5.0], ["archer", "attack_damage", "add", 1.0], ["archer", "attack_range", "add", 1.0], ["archer", "unit_display_name", "set", "Crossbowman"]],
+		"description": "Archers +5 health, +1 attack, +1 range."},
+	"arbalester": {"name": "Arbalester", "building": "archery_range", "age": 3, "after": "crossbowman",
+		"cost": {"food": 140, "gold": 120}, "time": 35.0,
+		"effects": [["archer", "max_health", "add", 5.0], ["archer", "attack_damage", "add", 1.0], ["archer", "unit_display_name", "set", "Arbalester"]],
+		"description": "Archers +5 health, +1 attack."},
+	"thumb_ring": {"name": "Thumb Ring", "building": "archery_range", "age": 2,
+		"cost": {"food": 80, "wood": 60}, "time": 25.0, "effects": [["archer", "attack_interval", "mul", 0.85]],
+		"description": "Archers shoot 18% faster."},
+
 	# --- University ---
 	"masonry": {"name": "Masonry", "building": "university", "age": 2,
 		"cost": {"food": 60, "wood": 70}, "time": 20.0,
