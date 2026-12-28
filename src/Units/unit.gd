@@ -153,6 +153,7 @@ func get_save() -> Dictionary:
 
 
 func load_save(saved: Dictionary) -> void:
+	_load_stats() # upgrades may have changed
 	global_transform = saved["transform"]
 	SaveGames.copy_fields(self, saved, SAVED_FIELDS)
 	for field in SAVED_REFERENCES:
@@ -707,10 +708,10 @@ func apply_damage(amount: float) -> void:
 	health = clampf(health - amount, 0.0, max_health)
 	model.set_health_ratio(get_health_ratio())
 	if health <= 0.0:
-		_die()
+		die()
 
 
-func _die() -> void:
+func die() -> void:
 	is_dead = true
 	_stop_moving()
 	_clear_gather_task()

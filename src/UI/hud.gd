@@ -67,6 +67,8 @@ func _ready() -> void:
 	add_child(_notices)
 	SimulationManager.order_failed.connect(_on_order_failed)
 	SimulationManager.match_ended.connect(_on_match_ended)
+	SimulationManager.match_resumed.connect(_on_match_resumed)
+	SimulationManager.match_repaired.connect(notify.bind("Back in step with the host"))
 	_show_empty_selection()
 	minimap.map_half_size = map_half_size
 	minimap.queue_redraw()
@@ -103,6 +105,12 @@ func _on_match_ended(winner_id: int, opponent_left: bool) -> void:
 	result.name = "MatchResult"
 	add_child(result)
 	result.show_result(winner_id, opponent_left)
+
+
+func _on_match_resumed() -> void:
+	var result := get_node_or_null("MatchResult")
+	if result != null:
+		result.queue_free()
 
 
 func _create_research_menu() -> void:
@@ -513,10 +521,7 @@ func _on_train_button_pressed(building_id: String, unit_type: String) -> void:
 
 
 func _send_command(cmd: Dictionary) -> void:
-	if not MultiPlayerManager.is_network_active():
-		SimulationManager.server_receive_command(cmd)
-	else:
-		SimulationManager.server_receive_command.rpc(cmd)
+	SimulationManager.submit_order(cmd)
 
 
 func _refresh_owner_label(unit: Node3D) -> void:

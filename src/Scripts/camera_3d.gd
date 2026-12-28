@@ -732,10 +732,7 @@ func _resolve_building_from_collider(collider: Object) -> Node:
 
 # Routes through RPC when networked; calls locally when offline.
 func _send_command(cmd: Dictionary) -> void:
-	if not MultiPlayerManager.is_network_active():
-		SimulationManager.server_receive_command(cmd)
-	else:
-		SimulationManager.server_receive_command.rpc(cmd)
+	SimulationManager.submit_order(cmd)
 
 
 # Change the return type from Vector3 to Dictionary (or Variant)

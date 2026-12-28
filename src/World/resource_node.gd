@@ -64,6 +64,7 @@ var _visual_root: Node3D = null
 var _stump: Node3D = null # outlives this node
 var _log: Node3D = null
 var _is_felled := false
+var _fall: Tween = null
 
 
 func setup(kind_id: String) -> void:
@@ -101,6 +102,8 @@ func take(requested: int) -> int:
 
 # From a saved match: this much is left, or nothing.
 func load_amount(left: int) -> void:
+	if left == amount:
+		return
 	amount = clampi(left, 0, max_amount)
 	var is_felling := ModelPacks.get_entry("resources", kind).has("stump")
 	if amount <= 0:
@@ -110,9 +113,13 @@ func load_amount(left: int) -> void:
 		get_parent().remove_child(self)
 		queue_free()
 		return
-	if is_felling and float(amount) / max_amount < FELL_BELOW: # came down before it was saved
+	var is_down := is_felling and float(amount) / max_amount < FELL_BELOW
+	if is_down and not _is_felled: # came down before it was saved
 		_is_felled = true
 		_show_log(_visual_root.rotation.y)
+	elif _is_felled and not is_down:
+		_is_felled = false
+		refresh_model()
 	_update_visual_scale()
 
 
@@ -189,6 +196,8 @@ func _build_visuals() -> void:
 
 
 func refresh_model() -> void:
+	if _fall != null:
+		_fall.kill()
 	_visual_root.free()
 	_log = null
 	if _stump != null:
@@ -241,11 +250,11 @@ func _fell() -> void:
 			away = offset.normalized()
 	var standing := _visual_root.transform.basis
 	var axis := Vector3.UP.cross(away).normalized()
-	var fall := create_tween()
-	fall.tween_method(func(angle: float): _visual_root.transform.basis = Basis(axis, angle) * standing,
+	_fall = create_tween()
+	_fall.tween_method(func(angle: float): _visual_root.transform.basis = Basis(axis, angle) * standing,
 		0.0, deg_to_rad(84.0), FALL_SEC).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	fall.tween_interval(1.5)
-	fall.tween_callback(_show_log.bind(atan2(away.x, away.z)))
+	_fall.tween_interval(1.5)
+	_fall.tween_callback(_show_log.bind(atan2(away.x, away.z)))
 	_add_stump()
 
 

@@ -266,22 +266,36 @@ func capture() -> Dictionary:
 	return state
 
 
-# Fills a freshly loaded map. owners maps saved player ids to the ones they have now.
+# Fills a freshly loaded map, or corrects a running match: what is there already and belongs
+# there stays, so selections and animations survive. The order of units and buildings is
+# part of the match. owners maps saved player ids to the ones they have now.
 func restore(state: Dictionary, owners: Dictionary) -> void:
 	for id in state["civilizations"]:
 		MultiPlayerManager.player_civilizations[owners.get(id, id)] = str(state["civilizations"][id])
 	PlayerState.load_save(state["economy"], owners)
 	TechState.load_save(state["techs"], owners) # before the units, whose strength depends on it
 
-	for node in SimulationManager.resources_container.get_children():
-		node.load_amount(int(state["resources"].get(str(node.name), 0)))
-	for saved in state["buildings"]:
-		SimulationManager.restore_building(saved, int(owners.get(saved["owner_id"], saved["owner_id"])))
+	get_tree().call_group("match_map", "restore_resources", state["resources"])
+
+	var buildings := SimulationManager.buildings_container
+	var expected: Array = state["buildings"].map(func(saved): return saved["name"])
+	for building in buildings.get_children():
+		if not str(building.name) in expected:
+			building.collapse()
+	for i in expected.size():
+		var saved: Dictionary = state["buildings"][i]
+		buildings.move_child(SimulationManager.restore_building(saved, int(owners.get(saved["owner_id"], saved["owner_id"]))), i)
 	get_tree().call_group("match_map", "rebuild_navigation")
 
 	var units: Array = []
-	for saved in state["units"]:
+	expected = state["units"].map(func(saved): return saved["name"])
+	for unit in SimulationManager.units_container.get_children():
+		if not unit.is_dead and not str(unit.name) in expected:
+			unit.die()
+	for i in expected.size():
+		var saved: Dictionary = state["units"][i]
 		units.append(SimulationManager.restore_unit(saved, int(owners.get(saved["owner_id"], saved["owner_id"]))))
+		SimulationManager.units_container.move_child(units[i], i)
 	# Orders point at other units and buildings, so those come once everything is there.
 	for i in units.size():
 		units[i].load_save(state["units"][i])

@@ -57,6 +57,7 @@ func get_save() -> Dictionary:
 
 
 func load_save(saved: Dictionary) -> void:
+	_load_stats()
 	health = clampf(float(saved["health"]), 1.0, max_health)
 	_refresh_health_bar()
 
@@ -85,12 +86,12 @@ func apply_damage(amount: float) -> void:
 	health = clampf(health - amount, 0.0, max_health)
 	_refresh_health_bar()
 	if health <= 0.0:
-		_collapse()
+		collapse()
 
 
 # Leaves the simulation at once (container, group, collision, navigation). The node itself
 # sinks into the ground and is freed later, on wall-clock time, so is_dead is what counts.
-func _collapse() -> void:
+func collapse() -> void:
 	is_dead = true
 	remove_from_group("buildings")
 	collision_layer = 0

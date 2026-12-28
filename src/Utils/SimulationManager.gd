@@ -1,9 +1,9 @@
 # Global/Singleton: SimulationManager.gd
 extends Node
 
-# Networked matches run in lockstep: every peer simulates the same ticks with the same
-# commands. All peers start at tick 0 together (begin_match), and a client only runs a tick
-# once the host has confirmed that no more commands can be added to it (advance_horizon).
+# The match itself: a fixed number of ticks per second, each worked out from the last one and
+# the orders due in it, with the same result on every machine. When ticks run and how orders
+# get here is up to the netcode, see src/Net/netcode.gd.
 
 # Emitted after a tick has run, with the number of ticks completed so far.
 signal tick_finished(ticks_done: int)
@@ -11,6 +11,10 @@ signal tick_finished(ticks_done: int)
 signal order_failed(owner_id: int, reason: String)
 # winner_id is 0 for a draw. The simulation keeps running, so players may play on.
 signal match_ended(winner_id: int, opponent_left: bool)
+# This machine had it wrong: the match goes on after all.
+signal match_resumed
+# The netcode replaced the match by the host's version, because the two had come apart.
+signal match_repaired
 
 var current_tick: int = 0
 # Seconds of simulated time per tick. One tick runs per physics frame, so every peer
@@ -21,6 +25,8 @@ var units_container: Node3D = null
 var buildings_container: Node3D = null
 var resources_container: Node3D = null
 
+const OFFLINE_NETCODE := preload("res://src/Net/netcode.gd")
+const ONLINE_NETCODE := preload("res://src/Net/lockstep.gd") # the online architecture
 const BUILDING_SCENE := preload("res://src/Buildings/Building.tscn")
 const FARM_SCENE := preload("res://src/Buildings/Farm.tscn")
 const PROJECTILE_SCRIPT := preload("res://src/Units/projectile.gd")
@@ -31,10 +37,6 @@ const SPAWN_SLOT_SPACING := 1.6
 const FORMATION_SPACING := 1.37 # distance between neighbours, relative to the room they take up
 const ARROW_SPEED := 18.0 # metres per second
 const FORMATION_WIDTH_RATIO := 1.8 # above 1 makes ranks wider than they are deep
-const COMMAND_DELAY := 5 # ticks between the host receiving a command and it taking effect
-# A client this many confirmed ticks behind runs extra ones per frame until it has caught up.
-const CATCH_UP_THRESHOLD := 10
-const CATCH_UP_TICKS := 4
 const MATCH_CHECK_TICKS := 30
 const ABSENT_PLAYER_ID := 2 # stands in for a player who left; real ids are 1 or very large
 const HOSTILE_OWNER_ID := -1 # raiders: enemies of every player
@@ -52,7 +54,8 @@ var _loaded_peers: Dictionary = {} # host only: peer_id -> true
 var _players: Array[int] = [] # owners still competing in this match
 var match_over := false
 var _arrows: Array[Dictionary] = [] # in flight: { ticks, target, attacker, damage }
-var _horizon := -1 # client only: last tick the host has confirmed
+var _offline: OFFLINE_NETCODE = null
+var _online: OFFLINE_NETCODE = null
 var _held := false # a saved single-player match is being loaded
 var _settle_frames := 0 # ticks wait this long, so that physics knows the restored buildings
 const SETTLE_FRAMES := 2
@@ -177,18 +180,36 @@ func _get_containers() -> Dictionary:
 
 # The rest of its state follows with unit.load_save(), once everybody is there.
 func restore_unit(saved: Dictionary, owner_peer: int) -> Node3D:
+	var unit := units_container.get_node_or_null(saved["name"]) as Node3D
+	if unit != null:
+		if not unit.is_dead and unit.owner_id == owner_peer and unit.unit_type == saved.get("unit_type"):
+			return unit
+		_discard(unit)
 	spawn_local_unit(saved["name"], owner_peer, str(saved.get("unit_type")), str(saved.get("civilization_id")), Vector3.ZERO)
 	return units_container.get_child(-1)
 
 
-func restore_building(saved: Dictionary, owner_peer: int) -> void:
+# Makes room for something of the same name.
+func _discard(node: Node) -> void:
+	get_tree().call_group("rts_camera", "on_building_destroyed" if node is StaticBody3D else "on_unit_died", node)
+	node.get_parent().remove_child(node)
+	node.queue_free()
+
+
+func restore_building(saved: Dictionary, owner_peer: int) -> Node3D:
 	var type := str(saved.get("building_type"))
-	var building: Node3D
-	if BuildingCatalog.is_wall(type):
+	var building := buildings_container.get_node_or_null(saved["name"]) as Node3D
+	if building != null and (building.owner_id != owner_peer or building.building_type != type or building.is_complete != saved["is_complete"]):
+		_discard(building)
+		building = null
+	if building != null:
+		pass
+	elif BuildingCatalog.is_wall(type):
 		building = spawn_wall(saved["name"], type, owner_peer, saved["points"], not saved["is_complete"])
 	else:
 		building = spawn_building(saved["name"], type, owner_peer, saved["position"], not saved["is_complete"])
 	building.load_save(saved)
+	return building
 
 
 # --- Unit movement: plain arithmetic on game data, so every peer gets the same result ---
@@ -258,7 +279,7 @@ func reset_match(server_tick: int) -> void:
 	_held = false
 	_settle_frames = 0
 	_loaded_peers.clear()
-	_horizon = -1
+	_online.reset()
 	PlayerState.reset_all()
 	TechState.reset_all()
 
@@ -342,47 +363,26 @@ func is_running() -> bool:
 	return not _held and not (_waiting_for_start and MultiPlayerManager.is_network_active())
 
 
-# Reliable RPCs arrive in order, so every command up to this tick is already here.
-@rpc("authority", "call_remote", "reliable")
-func advance_horizon(tick: int) -> void:
-	_horizon = tick
-
-
 func _ready():
 	tick_rate = 1.0 / float(Engine.physics_ticks_per_second)
+	_offline = OFFLINE_NETCODE.new()
+	_offline.sim = self
+	add_child(_offline)
+	use_netcode(ONLINE_NETCODE)
 
 
 # A Timer fires at most once per rendered frame, which tied the tick count to each
 # machine's frame rate; the physics step is fixed, so peers stay on the same tick.
 func _physics_process(_delta: float) -> void:
-	if _held:
+	if _held or not SaveGames.is_in_match():
 		return
 	if _settle_frames > 0:
 		_settle_frames -= 1
 		return
-	if not MultiPlayerManager.is_network_active():
-		_on_tick()
+	if _waiting_for_start and MultiPlayerManager.is_network_active():
 		return
-	if _waiting_for_start:
-		return
-	if MultiPlayerManager.is_hosting():
-		_on_tick()
-		advance_horizon.rpc(current_tick + COMMAND_DELAY - 1)
-		return
+	_get_netcode().advance()
 
-	var available := _horizon - current_tick + 1
-	var steps := mini(available, 1 if available <= CATCH_UP_THRESHOLD else CATCH_UP_TICKS)
-	for i in steps:
-		var had_commands := command_buffer.has(current_tick)
-		_on_tick()
-		if had_commands:
-			break # let the physics server register new buildings first, as on the host
-
-
-func _on_tick():
-	execute_tick(current_tick)
-	current_tick += 1
-	tick_finished.emit(current_tick)
 
 func execute_tick(tick_id: int):
 	var commands = command_buffer.get(tick_id, [])
@@ -983,7 +983,7 @@ func _find_unit(unit_id: String) -> Node:
 
 # Host only: players may command their own units and buildings, nothing else. Units that
 # are not theirs are dropped from group orders.
-func _authorize(cmd: Dictionary, sender: int) -> bool:
+func authorize(cmd: Dictionary, sender: int) -> bool:
 	if units_container == null or buildings_container == null:
 		return false
 	if str(cmd.get("type", "")) in ["TRAIN_UNIT", "RESEARCH"]:
@@ -1003,28 +1003,57 @@ func _owns_unit(sender: int, unit_id: String) -> bool:
 	return unit != null and int(unit.owner_id) == sender
 
 
-@rpc("any_peer", "call_local", "reliable")
-func server_receive_command(cmd):
-	var offline := not MultiPlayerManager.is_network_active()
-	if not offline and not MultiPlayerManager.is_hosting():
-		return
-	if not offline and not _authorize(cmd, multiplayer.get_remote_sender_id()):
-		return
-	cmd["tick"] = current_tick + COMMAND_DELAY
-	var cmd_type := str(cmd.get("type", ""))
-	if not cmd.has("building_id") and cmd_type in ["PLACE_FOUNDATION", "PLACE_WALL"]:
-		cmd["building_id"] = "b_%d_%d" % [current_tick, _next_building_serial]
+# --- Orders and ticks, for the netcode ---
+
+# The one way for the interface to give an order.
+func submit_order(order: Dictionary) -> void:
+	_get_netcode().submit(order)
+
+
+# Things only one machine may decide, so that everybody gets the same.
+func complete_order(order: Dictionary) -> void:
+	if not order.has("building_id") and str(order.get("type", "")) in ["PLACE_FOUNDATION", "PLACE_WALL"]:
+		order["building_id"] = "b_%d_%d" % [current_tick, _next_building_serial]
 		_next_building_serial += 1
-	if offline:
-		broadcast_command(cmd)
-	else:
-		broadcast_command.rpc(cmd)
 
 
-@rpc("authority", "call_local", "reliable")
-func broadcast_command(cmd):
-	# A command that arrives after its tick has already run would otherwise be lost.
-	var tick: int = maxi(int(cmd.tick), current_tick)
-	if not command_buffer.has(tick):
-		command_buffer[tick] = []
-	command_buffer[tick].append(cmd)
+# An order for a tick that has already run would otherwise be lost.
+func schedule(order: Dictionary, tick: int) -> void:
+	command_buffer.get_or_add(maxi(tick, current_tick), []).append(order)
+
+
+func has_orders(tick: int) -> bool:
+	return command_buffer.has(tick)
+
+
+func run_tick() -> void:
+	execute_tick(current_tick)
+	current_tick += 1
+	tick_finished.emit(current_tick)
+
+
+# Turns the running match into the given one, keeping whatever is right already.
+func adopt(state: Dictionary) -> void:
+	var was_over := match_over
+	SaveGames.restore(state, {})
+	if match_over and not was_over: # find out who won here too, so that the player is told
+		match_over = false
+		_check_match_over()
+	elif was_over and not match_over:
+		match_resumed.emit()
+	_settle_frames = SETTLE_FRAMES
+
+
+# Swaps the online architecture. Every peer has to use the same one.
+func use_netcode(script: Script) -> void:
+	if _online != null:
+		remove_child(_online)
+		_online.queue_free()
+	_online = script.new()
+	_online.name = script.resource_path.get_file().get_basename().to_pascal_case() # part of the RPC path
+	_online.sim = self
+	add_child(_online)
+
+
+func _get_netcode() -> OFFLINE_NETCODE:
+	return _online if MultiPlayerManager.is_network_active() else _offline

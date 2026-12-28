@@ -60,6 +60,7 @@ const FOREST_MAX_SLOPE := 0.6 # rise over run; no trees on cliffs, where nobody 
 var _nav_half := FLAT_HALF
 var _nav_y := FLAT_NAV_Y
 var _resource_spread := Vector2.ZERO # normalised map space -> metres
+var _resource_spots: Array[Dictionary] = [] # { name, kind, position }, in order
 var _heightfield: Node3D = null
 var _terrain3d: Node3D = null
 var _painter: GROUND_PAINTER = null # how the ground looks
@@ -119,6 +120,7 @@ func _spawn_resource_nodes(map_half: Vector2) -> void:
 		minf(map_half.y, RESOURCE_SPREAD_CAP)) * RESOURCE_SPREAD_FILL
 
 	_resource_spread = spread
+	_resource_spots.clear()
 
 	for kind_id in RESOURCE_LAYOUT.keys():
 		var serial := 0
@@ -127,14 +129,42 @@ func _spawn_resource_nodes(map_half: Vector2) -> void:
 			points.append_array(_get_forest_points(points, map_half))
 		for point in points:
 			for mirror in [1.0, -1.0]:
-				var node: Node3D = RESOURCE_NODE_SCRIPT.new()
-				node.name = "%s_%d" % [kind_id, serial]
-				serial += 1
-				container.add_child(node)
 				var x: float = point.x * mirror
 				var z: float = point.y * mirror
-				node.position = Vector3(x, get_ground_height(x, z), z)
-				node.setup(str(kind_id))
+				_resource_spots.append({"name": "%s_%d" % [kind_id, serial], "kind": str(kind_id), "position": Vector3(x, get_ground_height(x, z), z)})
+				serial += 1
+				_add_resource_node(container, _resource_spots[-1])
+
+
+func _add_resource_node(container: Node3D, spot: Dictionary) -> Node3D:
+	var node: Node3D = RESOURCE_NODE_SCRIPT.new()
+	node.name = spot["name"]
+	container.add_child(node)
+	node.position = spot["position"]
+	node.setup(spot["kind"])
+	return node
+
+
+# amounts holds what is left, by name; anything not in it has been used up. Brings back what
+# is missing here, in its old place in the order.
+func restore_resources(amounts: Dictionary) -> void:
+	var container := SimulationManager.resources_container
+	var index := 0
+	for spot in _resource_spots:
+		var node := container.get_node_or_null(spot["name"])
+		if node != null and node.is_queued_for_deletion():
+			container.remove_child(node)
+			node = null
+		var left := int(amounts.get(spot["name"], 0))
+		if left <= 0:
+			if node != null:
+				node.load_amount(0)
+			continue
+		if node == null:
+			node = _add_resource_node(container, spot)
+		node.load_amount(left)
+		container.move_child(node, index)
+		index += 1
 
 
 # Where the trees of one half of the map go, in metres. A slightly shuffled grid with ragged

@@ -31,7 +31,7 @@ func _process(_delta: float) -> bool:
 	if frame < 60:
 		return false
 	loader = current_scene
-	if frame == 60 and (sim == null or sim.get("resources_container") == null or not sim.has_method("server_receive_command")):
+	if frame == 60 and (sim == null or sim.get("resources_container") == null or not sim.has_method("submit_order")):
 		print("FAILED: the match scene did not load, see script errors above")
 		quit(1)
 		return true
@@ -52,7 +52,7 @@ func unit(id: String) -> Node3D:
 
 
 func send(cmd: Dictionary) -> void:
-	sim.server_receive_command(cmd)
+	sim.submit_order(cmd)
 
 
 func ground(x: float, z: float) -> Vector3:
