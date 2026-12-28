@@ -116,6 +116,10 @@ func _script(tick: int) -> void:
 		var army: Array = sim.units_container.get_children().filter(func(u): return u.owner_id == me and u.unit_type in ["archer", "cavalry"] and not u.is_dead)
 		_check("archers and cavalry trained", army.size() == 4, army.size())
 		_send({"type": "MOVE", "unit_ids": army.map(func(u): return str(u.name)), "target": Vector3(8, 0, 0)})
+	if tick == 1400: current_scene.get_node("PlayerHud").open_pause_menu()
+	if tick == 1420:
+		_check("escape menu does not pause a multiplayer match", not paused and current_scene.has_node("PlayerHud/PauseMenu"))
+		current_scene.get_node("PlayerHud/PauseMenu").queue_free()
 	if tick == 1900:
 		var shot: Array = sim.units_container.get_children().filter(func(u): return u.unit_type in ["archer", "cavalry"] and (u.is_dead or u.health < u.max_health))
 		_check("the armies fought", shot.size() > 0 or sim.units_container.get_children().filter(func(u): return u.unit_type == "archer").size() < 4, shot.size())
