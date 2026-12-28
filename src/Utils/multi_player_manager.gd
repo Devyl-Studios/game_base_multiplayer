@@ -223,6 +223,7 @@ func leave_lobby() -> void:
 
 # Close the network session only — used when re-hosting/re-joining from the same lobby screen.
 func disconnect_session() -> void:
+	SaveGames.clear_pending()
 	_stop_discovery_broadcast()
 	_match_peer_id = 1
 	if multiplayer.multiplayer_peer:
@@ -241,6 +242,9 @@ func disconnect_session() -> void:
 func start_multiplayer_game() -> void:
 	if not _is_hosting():
 		return
+	if not SaveGames.pending.is_empty() and multiplayer.get_peers().size() != 1:
+		lobby_status_changed.emit("A saved match needs both players")
+		return
 	stop_lobby_discovery()
 	# Push latest cosmetic names again so mid-game HUD look-ups work on all peers.
 	_refresh_lobby_roster()
@@ -249,6 +253,18 @@ func start_multiplayer_game() -> void:
 	# Clean slate at tick 0; the match starts once every peer reports its scene loaded.
 	SimulationManager.reset_match.rpc(0)
 	_load_game_scene.rpc()
+
+
+# Host: tells the other player that the match continues a saved one.
+func announce(message: String) -> void:
+	lobby_status_changed.emit(message)
+	if _is_hosting() and not multiplayer.get_peers().is_empty():
+		_show_announcement.rpc(message)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _show_announcement(message: String) -> void:
+	lobby_status_changed.emit(message)
 
 
 @rpc("authority", "call_local", "reliable")

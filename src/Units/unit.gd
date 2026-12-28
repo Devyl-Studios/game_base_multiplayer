@@ -124,6 +124,15 @@ var _farm_step := 0
 var _carry_type: String = ""
 var _carry_amount: int = 0
 
+# --- Saved matches ---
+# Everything above that changes during a match. What comes from the catalog or from upgrades
+# is worked out again instead. A new variable that the simulation uses belongs in here too.
+const SAVED_FIELDS := ["health", "_path", "_path_index", "_destination", "_pace", "_stuck_timer", "_stuck_origin",
+	"_stuck_retries", "_attack_ordered", "_swing_time", "_swing_landed", "_chase_timer", "_scan_timer", "_post",
+	"_gather_state", "_gather_resource", "_gather_node_position", "_gather_progress", "_dropoff_wait", "_on_farm",
+	"_farm_timer", "_farm_step", "_carry_type", "_carry_amount"]
+const SAVED_REFERENCES := ["_attack_target", "_build_target", "_gather_node", "_dropoff_target"]
+
 
 func _ready():
 	add_to_group("units") # SimulationManager calls deterministic_update on this group
@@ -131,6 +140,27 @@ func _ready():
 	_post = global_position
 	_stuck_origin = global_position
 	refresh_model()
+
+
+func get_save() -> Dictionary:
+	var saved := {"name": str(name), "owner_id": owner_id, "unit_type": unit_type, "civilization_id": civilization_id,
+		"transform": global_transform}
+	for field in SAVED_FIELDS:
+		saved[field] = get(field)
+	for field in SAVED_REFERENCES:
+		saved[field] = SimulationManager.get_reference(get(field))
+	return saved
+
+
+func load_save(saved: Dictionary) -> void:
+	_load_stats() # upgrades may have changed
+	global_transform = saved["transform"]
+	SaveGames.copy_fields(self, saved, SAVED_FIELDS)
+	for field in SAVED_REFERENCES:
+		set(field, SimulationManager.find_entity(str(saved[field])))
+	if saved["_attack_target"] == SimulationManager.LOST:
+		_end_fight()
+	model.set_health_ratio(get_health_ratio())
 
 
 # Called once per simulation tick on every peer — must stay deterministic.
@@ -549,11 +579,7 @@ func _update_combat(tick_delta: float) -> void:
 
 	if not _is_valid_enemy(_attack_target):
 		if _attack_target != null:
-			_clear_attack()
-			if _attack_ordered:
-				_post = global_position
-			_stop_moving()
-			_return_to_post()
+			_end_fight()
 		_look_for_enemies(tick_delta)
 		return
 
@@ -578,6 +604,15 @@ func _update_combat(tick_delta: float) -> void:
 		# Buildings stay put, so one path is enough until it ends or the map changes.
 		if not is_moving() or (not _attack_target is StaticBody3D and _destination.distance_to(goal) > 0.5):
 			_move_to(goal)
+
+
+# The target is gone.
+func _end_fight() -> void:
+	_clear_attack()
+	if _attack_ordered:
+		_post = global_position
+	_stop_moving()
+	_return_to_post()
 
 
 func _deal_damage(target: Node3D) -> void:
@@ -673,10 +708,10 @@ func apply_damage(amount: float) -> void:
 	health = clampf(health - amount, 0.0, max_health)
 	model.set_health_ratio(get_health_ratio())
 	if health <= 0.0:
-		_die()
+		die()
 
 
-func _die() -> void:
+func die() -> void:
 	is_dead = true
 	_stop_moving()
 	_clear_gather_task()

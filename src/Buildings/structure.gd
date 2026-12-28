@@ -51,6 +51,17 @@ func _load_stats() -> void:
 		max_health = float(TechState.modify(owner_id, "wall", "max_health", max_health))
 
 
+# For saved matches; each kind of structure adds what it needs.
+func get_save() -> Dictionary:
+	return {"name": str(name), "owner_id": owner_id, "building_type": building_type, "is_complete": is_complete, "health": health}
+
+
+func load_save(saved: Dictionary) -> void:
+	_load_stats()
+	health = clampf(float(saved["health"]), 1.0, max_health)
+	_refresh_health_bar()
+
+
 # An upgrade finished: raise the maximum without healing damage already taken.
 func refresh_stats() -> void:
 	var ratio := health / max_health
@@ -75,12 +86,12 @@ func apply_damage(amount: float) -> void:
 	health = clampf(health - amount, 0.0, max_health)
 	_refresh_health_bar()
 	if health <= 0.0:
-		_collapse()
+		collapse()
 
 
 # Leaves the simulation at once (container, group, collision, navigation). The node itself
 # sinks into the ground and is freed later, on wall-clock time, so is_dead is what counts.
-func _collapse() -> void:
+func collapse() -> void:
 	is_dead = true
 	remove_from_group("buildings")
 	collision_layer = 0

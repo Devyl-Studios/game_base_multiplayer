@@ -29,6 +29,7 @@ ModelPacks="*res://src/Data/ModelPacks.gd"
 GameSettings="*res://src/Data/GameSettings.gd"
 MultiPlayerManager="*res://src/Utils/multi_player_manager.gd"
 SimulationManager="*res://src/Utils/SimulationManager.gd"
+SaveGames="*res://src/Data/SaveGames.gd"
 
 [editor_plugins]
 

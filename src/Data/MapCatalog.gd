@@ -1,7 +1,7 @@
 extends Node
 
 # Discoverable maps for single-player and multiplayer lobby.
-# Bumpy Hills (generated low-poly heightfield) is the default; Flat Arena is the original
+# Bumpy Hills (generated heightfield) is the default; Flat Arena is the original
 # CSG pad. Terrain3D maps are optional scenes under src/Maps/.
 
 const MAP_FLAT_ARENA := "flat_arena"

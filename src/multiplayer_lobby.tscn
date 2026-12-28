@@ -127,6 +127,11 @@ layout_mode = 2
 text = "Start Game"
 visible = false
 
+[node name="ContinueButton" type="Button" parent="HBox/VBoxContainer"]
+layout_mode = 2
+text = "Continue a Saved Match..."
+visible = false
+
 [node name="StatusLabel" type="Label" parent="HBox/VBoxContainer"]
 layout_mode = 2
 horizontal_alignment = 1

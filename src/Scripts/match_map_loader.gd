@@ -1,7 +1,7 @@
 extends Node3D
 
 # Loads the ground + navigation for the map chosen in MapCatalog.
-# Flat Arena = original CSG pad. Bumpy Hills = generated low-poly heightfield.
+# Flat Arena = original CSG pad. Bumpy Hills = generated heightfield.
 # Terrain3D maps = instanced sculpt scenes.
 
 @onready var navigation_region: NavigationRegion3D = $NavigationRegion3D
@@ -20,6 +20,7 @@ const NAV_OBSTRUCTION_HEIGHT := 60.0
 const NAV_MAX_SLOPE_DEG := 40.0
 
 const HEIGHTFIELD_SCRIPT := preload("res://src/World/heightfield_terrain.gd")
+const GROUND_PAINTER := preload("res://src/World/ground_painter.gd")
 const HEIGHTFIELD_EDGE := 2.0
 # Hostile camp behind the northern ridge: units must use the pass to reach it.
 const RAIDER_CAMP := [Vector2(-6.0, -38.0), Vector2(-8.5, -39.5), Vector2(-3.5, -39.5)]
@@ -59,8 +60,10 @@ const FOREST_MAX_SLOPE := 0.6 # rise over run; no trees on cliffs, where nobody 
 var _nav_half := FLAT_HALF
 var _nav_y := FLAT_NAV_Y
 var _resource_spread := Vector2.ZERO # normalised map space -> metres
+var _resource_spots: Array[Dictionary] = [] # { name, kind, position }, in order
 var _heightfield: Node3D = null
 var _terrain3d: Node3D = null
+var _painter: GROUND_PAINTER = null # how the ground looks
 
 
 func _ready() -> void:
@@ -68,6 +71,7 @@ func _ready() -> void:
 	SimulationManager.register_match_map(self)
 	GameSettings.apply_to_light($DirectionalLight3D)
 	_apply_selected_map()
+	SaveGames.resume_offline()
 
 
 func _apply_selected_map() -> void:
@@ -95,6 +99,8 @@ func _apply_selected_map() -> void:
 	else:
 		_load_flat_arena()
 		_spawn_resource_nodes(FLAT_HALF)
+	_add_daylight(mount)
+	_painter.add_resources(SimulationManager.resources_container.get_children())
 
 
 # Builds the same named nodes in the same order on every peer (no RNG, no network),
@@ -114,6 +120,7 @@ func _spawn_resource_nodes(map_half: Vector2) -> void:
 		minf(map_half.y, RESOURCE_SPREAD_CAP)) * RESOURCE_SPREAD_FILL
 
 	_resource_spread = spread
+	_resource_spots.clear()
 
 	for kind_id in RESOURCE_LAYOUT.keys():
 		var serial := 0
@@ -122,14 +129,42 @@ func _spawn_resource_nodes(map_half: Vector2) -> void:
 			points.append_array(_get_forest_points(points, map_half))
 		for point in points:
 			for mirror in [1.0, -1.0]:
-				var node: Node3D = RESOURCE_NODE_SCRIPT.new()
-				node.name = "%s_%d" % [kind_id, serial]
-				serial += 1
-				container.add_child(node)
 				var x: float = point.x * mirror
 				var z: float = point.y * mirror
-				node.position = Vector3(x, get_ground_height(x, z), z)
-				node.setup(str(kind_id))
+				_resource_spots.append({"name": "%s_%d" % [kind_id, serial], "kind": str(kind_id), "position": Vector3(x, get_ground_height(x, z), z)})
+				serial += 1
+				_add_resource_node(container, _resource_spots[-1])
+
+
+func _add_resource_node(container: Node3D, spot: Dictionary) -> Node3D:
+	var node: Node3D = RESOURCE_NODE_SCRIPT.new()
+	node.name = spot["name"]
+	container.add_child(node)
+	node.position = spot["position"]
+	node.setup(spot["kind"])
+	return node
+
+
+# amounts holds what is left, by name; anything not in it has been used up. Brings back what
+# is missing here, in its old place in the order.
+func restore_resources(amounts: Dictionary) -> void:
+	var container := SimulationManager.resources_container
+	var index := 0
+	for spot in _resource_spots:
+		var node := container.get_node_or_null(spot["name"])
+		if node != null and node.is_queued_for_deletion():
+			container.remove_child(node)
+			node = null
+		var left := int(amounts.get(spot["name"], 0))
+		if left <= 0:
+			if node != null:
+				node.load_amount(0)
+			continue
+		if node == null:
+			node = _add_resource_node(container, spot)
+		node.load_amount(left)
+		container.move_child(node, index)
+		index += 1
 
 
 # Where the trees of one half of the map go, in metres. A slightly shuffled grid with ragged
@@ -174,12 +209,21 @@ func _is_steep(point: Vector2) -> bool:
 func _load_heightfield(mount: Node3D) -> void:
 	_heightfield = HEIGHTFIELD_SCRIPT.new()
 	_heightfield.name = "Heightfield"
+	_painter = GROUND_PAINTER.new(HEIGHTFIELD_SCRIPT.HALF_SIZE)
+	_heightfield.material = _painter.create_material()
 	mount.add_child(_heightfield)
 	_nav_half = Vector2.ONE * (float(HEIGHTFIELD_SCRIPT.HALF_SIZE) - HEIGHTFIELD_EDGE)
 	rebuild_navigation()
 	call_deferred("_notify_hud_map_size", _nav_half)
 
-	# Sky colour plus soft fill light, so slopes facing away from the sun stay readable.
+	var camera := get_node_or_null("Camera3D") as Camera3D
+	if camera != null:
+		camera.position = Vector3(0.0, 15.0, 15.0)
+		camera.rotation_degrees = Vector3(-45.0, 0.0, 0.0)
+
+
+# Sky colour plus soft fill light, so slopes facing away from the sun stay readable.
+func _add_daylight(mount: Node3D) -> void:
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
 	environment.background_color = Color(0.6, 0.74, 0.86)
@@ -190,15 +234,10 @@ func _load_heightfield(mount: Node3D) -> void:
 	world_environment.environment = environment
 	mount.add_child(world_environment)
 
-	var camera := get_node_or_null("Camera3D") as Camera3D
-	if camera != null:
-		camera.position = Vector3(0.0, 15.0, 15.0)
-		camera.rotation_degrees = Vector3(-45.0, 0.0, 0.0)
-
 
 # Something to fight while there is no AI opponent. Single-player only for now.
 func _spawn_raider_camp() -> void:
-	if MultiPlayerManager.is_network_active():
+	if MultiPlayerManager.is_network_active() or not SaveGames.pending.is_empty():
 		return
 	SimulationManager.register_player(SimulationManager.HOSTILE_OWNER_ID)
 	for i in RAIDER_CAMP.size():
@@ -213,6 +252,8 @@ func _load_flat_arena() -> void:
 	csg.name = "CSGBox3D"
 	csg.use_collision = true
 	csg.size = Vector3(FLAT_HALF.x * 2.0, 1.0, FLAT_HALF.y * 2.0)
+	_painter = GROUND_PAINTER.new(FLAT_HALF.y)
+	csg.material = _painter.create_material()
 	navigation_region.add_child(csg)
 	_set_flat_navigation_mesh(FLAT_HALF.x, FLAT_HALF.y, FLAT_NAV_Y)
 
@@ -233,6 +274,9 @@ func _load_terrain_map(def: Dictionary, mount: Node3D) -> void:
 	mount.add_child(terrain_root)
 	if terrain_root.has_method("get_surface_height"):
 		_terrain3d = terrain_root
+	_painter = GROUND_PAINTER.new(TERRAIN_NAV_HALF)
+	if terrain_root.is_class("Terrain3D"):
+		_painter.apply_to_terrain3d(terrain_root)
 
 	# Terrain maps: large flat nav covering the seeded region until we bake real height nav.
 	_set_flat_navigation_mesh(TERRAIN_NAV_HALF, TERRAIN_NAV_HALF, TERRAIN_NAV_Y)
@@ -273,6 +317,8 @@ func rebuild_navigation() -> void:
 			source.add_projected_obstruction(outline, NAV_OBSTRUCTION_BOTTOM, NAV_OBSTRUCTION_HEIGHT, false)
 
 	SimulationManager.refresh_obstacles()
+	if _painter != null:
+		_painter.add_buildings(get_tree().get_nodes_in_group("buildings"))
 
 	var nav := NavigationMesh.new()
 	nav.agent_max_slope = NAV_MAX_SLOPE_DEG

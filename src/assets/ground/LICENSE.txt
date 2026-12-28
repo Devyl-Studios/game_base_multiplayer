@@ -1,0 +1,4 @@
+Ground textures by Poly Haven (https://polyhaven.com), released under CC0 1.0:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+grass: forrest_ground_01, forest_floor: park_dirt, dirt: forrest_ground_03, rock: rock_08

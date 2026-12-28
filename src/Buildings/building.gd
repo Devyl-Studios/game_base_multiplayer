@@ -46,6 +46,18 @@ func deterministic_update(_tick_delta: float) -> void:
 		TechState.complete(owner_id, finished)
 
 
+func get_save() -> Dictionary:
+	var saved := super()
+	saved.merge({"position": global_position, "research_id": research_id, "research_ticks_left": research_ticks_left,
+		"research_ticks_total": research_ticks_total})
+	return saved
+
+
+func load_save(saved: Dictionary) -> void:
+	super(saved)
+	SaveGames.copy_fields(self, saved, ["research_id", "research_ticks_left", "research_ticks_total"])
+
+
 func start_research(tech_id: String) -> void:
 	research_id = tech_id
 	research_ticks_total = int(round(float(TechCatalog.get_tech(tech_id)["time"]) / SimulationManager.tick_rate))
