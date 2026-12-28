@@ -605,3 +605,57 @@ func _case_farm(t: int) -> bool:
 	return false
 
 
+# Arrows: over walls, not through buildings or ridges, slowed by pierce armor.
+func _case_archer(t: int) -> bool:
+	if t == 0:
+		for r in 3: unit("raider_%d" % r).apply_damage(999.0)
+		var wall = sim.WALL_SCENE.instantiate()
+		sim.buildings_container.add_child(wall)
+		wall.setup_from_points(StoneWallMesher.normalize_points([Vector3(-6, 0, -5), Vector3(6, 0, -5)]), 1, false, "stone_wall")
+		notes = {"house": place("house", -1, ground(14, 6)), "clips": {}}
+		loader.rebuild_navigation()
+		sim.spawn_local_unit("a", 1, "archer", "iron_kingdom", ground(0, -2) + Vector3.UP * 0.1)
+		sim.spawn_local_unit("b", -1, "villager", "iron_kingdom", ground(0, -6) + Vector3.UP * 0.1)
+		sim.spawn_local_unit("c", 1, "archer", "iron_kingdom", ground(14, 9) + Vector3.UP * 0.1)
+		sim.spawn_local_unit("d", -1, "villager", "iron_kingdom", ground(14, 3) + Vector3.UP * 0.1)
+	if t == 15:
+		notes["from"] = unit("a").global_position
+		check("house blocks the shot", not unit("c")._can_hit(unit("d"), 0.0))
+		check("wall does not", unit("a")._can_hit(unit("b"), 0.0))
+	if t > 15 and t < 200:
+		if unit("a").model.current_clip() != "": notes.clips[unit("a").model.current_clip()] = true
+		if unit("a")._swing_landed and not notes.has("loosed"): notes["loosed"] = t
+		if unit("b").health < 40.0 and not notes.has("hit"):
+			notes["hit"] = t
+			check("arrow does 5 damage on arrival", unit("b").health == 35.0 and t - notes.loosed > 5, "%d ticks in flight" % (t - notes.loosed))
+	if t == 200:
+		var shooter := unit("a")
+		shooter._swing_time = 0.5
+		shooter._swing_landed = true
+		shooter.set_movement_target(shooter.global_position)
+		check("moving does not reset the reload", shooter._swing_time == 0.5)
+		shooter.assign_attack_task(unit("b"))
+		check("stood still to shoot", unit("a").global_position.distance_to(notes.from) < 0.3)
+		check("shooting clip played", notes.clips.has("2H_Ranged_Shoot"), notes.clips.keys())
+		check("moved round the house for a shot", unit("d").health < 40.0, unit("d").health)
+	if t == 900:
+		check("target killed", unit("b") == null or unit("b").is_dead)
+		unit("1_infantry").set_movement_target(ground(-20, 0))
+		send({"type": "ATTACK", "unit_ids": ["a", "c"], "target_id": str(notes.house.name)})
+	if t == 1700:
+		check("arrows only scratch buildings", notes.house.health < 200.0 and notes.house.health > 180.0, notes.house.health)
+		sim.spawn_local_unit("k", -1, "cavalry", "iron_kingdom", ground(0, 9))
+		var before: float = unit("k").health
+		unit("k").take_hit(5.0, null, true)
+		check("pierce armor counts against arrows", unit("k").health == before - 3.0)
+		unit("k").apply_damage(999.0)
+		unit("a").set_movement_target(ground(-10, -24))
+		sim.spawn_local_unit("r", -1, "villager", "iron_kingdom", ground(-10, -33))
+	if t == 2700:
+		var gap: float = unit("a").global_position.distance_to(unit("r").global_position)
+		unit("a").attack_range = 30.0
+		check("a ridge blocks the shot", not unit("a")._can_hit(unit("r"), 0.0), "%.1f m apart" % gap)
+		return true
+	return false
+
+
