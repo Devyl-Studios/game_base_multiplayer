@@ -1,7 +1,8 @@
 extends Node3D
 
 # Loads the ground + navigation for the map chosen in MapCatalog.
-# Flat Arena = original CSG pad. Terrain3D maps = instanced sculpt scenes.
+# Flat Arena = original CSG pad. Bumpy Hills = generated low-poly heightfield.
+# Terrain3D maps = instanced sculpt scenes.
 
 @onready var navigation_region: NavigationRegion3D = $NavigationRegion3D
 
@@ -11,8 +12,47 @@ const FLAT_NAV_Y := 1.0
 const TERRAIN_NAV_HALF := 100.0
 const TERRAIN_NAV_Y := 1.0
 
+# Obstructions span the full height range so they cut through hills as well as flat ground.
+const NAV_OBSTRUCTION_BOTTOM := -20.0
+const NAV_OBSTRUCTION_HEIGHT := 60.0
+# Steepest walkable ground. Units can physically stand on a little more (see unit.gd), so
+# they never get stuck on ground the path says is fine.
+const NAV_MAX_SLOPE_DEG := 40.0
+
+const HEIGHTFIELD_SCRIPT := preload("res://src/World/heightfield_terrain.gd")
+const HEIGHTFIELD_EDGE := 2.0
+# Hostile camp behind the northern ridge: units must use the pass to reach it.
+const RAIDER_CAMP := [Vector2(-6.0, -38.0), Vector2(-8.5, -39.5), Vector2(-3.5, -39.5)]
+
+const RESOURCE_NODE_SCRIPT := preload("res://src/World/resource_node.gd")
+# Top of the flat arena slab, and the seeded Terrain3D pad height.
+const RESOURCE_SURFACE_Y := 0.5
+# Resources are laid out in normalised map space and scaled by the playable half-size,
+# capped so big terrain maps still start with resources within walking distance.
+const RESOURCE_SPREAD_CAP := 28.0
+const RESOURCE_SPREAD_FILL := 0.8
+# Half of the layout; every entry is mirrored through the origin for the other side.
+const RESOURCE_LAYOUT := {
+	"tree": [
+		Vector2(-0.92, -0.9), Vector2(-0.7, -0.96), Vector2(-0.96, -0.68),
+		Vector2(-0.74, -0.74), Vector2(-0.5, -0.9), Vector2(-0.94, -0.46),
+	],
+	"berry_bush": [Vector2(0.86, -0.56), Vector2(0.68, -0.66), Vector2(0.9, -0.78)],
+	"gold_vein": [Vector2(0.9, -0.16), Vector2(0.72, -0.04)],
+	"stone_outcrop": [Vector2(0.28, -0.92), Vector2(0.46, -0.96)],
+}
+
+
+# Playable nav rectangle for the loaded map; rebuild_navigation() re-bakes from it.
+var _nav_half := FLAT_HALF
+var _nav_y := FLAT_NAV_Y
+var _heightfield: Node3D = null
+var _terrain3d: Node3D = null
+
 
 func _ready() -> void:
+	add_to_group("match_map")
+	SimulationManager.register_match_map(self)
 	_apply_selected_map()
 
 
@@ -33,8 +73,80 @@ func _apply_selected_map() -> void:
 
 	if kind == "terrain3d":
 		_load_terrain_map(def, mount)
+		_spawn_resource_nodes(Vector2(TERRAIN_NAV_HALF, TERRAIN_NAV_HALF))
+	elif kind == "heightfield":
+		_load_heightfield(mount)
+		_spawn_resource_nodes(_nav_half)
+		_spawn_raider_camp()
 	else:
 		_load_flat_arena()
+		_spawn_resource_nodes(FLAT_HALF)
+
+
+# Builds the same named nodes in the same order on every peer (no RNG, no network),
+# so GATHER commands can refer to them by name.
+func _spawn_resource_nodes(map_half: Vector2) -> void:
+	var container := get_node_or_null("Resources") as Node3D
+	if container == null:
+		container = Node3D.new()
+		container.name = "Resources"
+		add_child(container)
+	else:
+		_clear_children(container)
+	SimulationManager.register_resources_container(container)
+
+	var spread := Vector2(
+		minf(map_half.x, RESOURCE_SPREAD_CAP),
+		minf(map_half.y, RESOURCE_SPREAD_CAP)) * RESOURCE_SPREAD_FILL
+
+	for kind_id in RESOURCE_LAYOUT.keys():
+		var serial := 0
+		for point in RESOURCE_LAYOUT[kind_id]:
+			for mirror in [1.0, -1.0]:
+				var node: Node3D = RESOURCE_NODE_SCRIPT.new()
+				node.name = "%s_%d" % [kind_id, serial]
+				serial += 1
+				container.add_child(node)
+				var x: float = point.x * spread.x * mirror
+				var z: float = point.y * spread.y * mirror
+				node.position = Vector3(x, get_ground_height(x, z), z)
+				node.setup(str(kind_id))
+
+
+func _load_heightfield(mount: Node3D) -> void:
+	_heightfield = HEIGHTFIELD_SCRIPT.new()
+	_heightfield.name = "Heightfield"
+	mount.add_child(_heightfield)
+	_nav_half = Vector2.ONE * (float(HEIGHTFIELD_SCRIPT.HALF_SIZE) - HEIGHTFIELD_EDGE)
+	rebuild_navigation()
+	call_deferred("_notify_hud_map_size", _nav_half)
+
+	# Sky colour plus soft fill light, so slopes facing away from the sun stay readable.
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color(0.6, 0.74, 0.86)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.75, 0.82, 0.95)
+	environment.ambient_light_energy = 0.45
+	var world_environment := WorldEnvironment.new()
+	world_environment.environment = environment
+	mount.add_child(world_environment)
+
+	var camera := get_node_or_null("Camera3D") as Camera3D
+	if camera != null:
+		camera.position = Vector3(0.0, 15.0, 15.0)
+		camera.rotation_degrees = Vector3(-45.0, 0.0, 0.0)
+
+
+# Something to fight while there is no AI opponent. Single-player only for now.
+func _spawn_raider_camp() -> void:
+	if MultiPlayerManager.is_network_active():
+		return
+	for i in RAIDER_CAMP.size():
+		var spot: Vector2 = RAIDER_CAMP[i]
+		SimulationManager.spawn_local_unit(
+			"raider_%d" % i, SimulationManager.HOSTILE_OWNER_ID, CivilizationCatalog.UNIT_RAIDER,
+			CivilizationCatalog.DEFAULT_CIV_ID, Vector3(spot.x, get_ground_height(spot.x, spot.y) + 0.1, spot.y))
 
 
 func _load_flat_arena() -> void:
@@ -60,6 +172,8 @@ func _load_terrain_map(def: Dictionary, mount: Node3D) -> void:
 	var packed: PackedScene = load(scene_path)
 	var terrain_root := packed.instantiate()
 	mount.add_child(terrain_root)
+	if terrain_root.has_method("get_surface_height"):
+		_terrain3d = terrain_root
 
 	# Terrain maps: large flat nav covering the seeded region until we bake real height nav.
 	_set_flat_navigation_mesh(TERRAIN_NAV_HALF, TERRAIN_NAV_HALF, TERRAIN_NAV_Y)
@@ -71,15 +185,64 @@ func _notify_hud_map_size(half: Vector2) -> void:
 
 
 func _set_flat_navigation_mesh(half_x: float, half_z: float, y: float) -> void:
+	_nav_half = Vector2(half_x, half_z)
+	_nav_y = y
+	rebuild_navigation()
+
+
+# Bakes the walkable ground minus every building / wall footprint, so paths route
+# around structures instead of pushing units into them. SimulationManager calls this
+# on every peer whenever a foundation or wall is placed.
+func rebuild_navigation() -> void:
+	var source := NavigationMeshSourceGeometryData3D.new()
+	if _heightfield != null:
+		source.add_faces(_heightfield.get_faces(), Transform3D.IDENTITY)
+	else:
+		var a := Vector3(-_nav_half.x, _nav_y, -_nav_half.y)
+		var b := Vector3(-_nav_half.x, _nav_y, _nav_half.y)
+		var c := Vector3(_nav_half.x, _nav_y, _nav_half.y)
+		var d := Vector3(_nav_half.x, _nav_y, -_nav_half.y)
+		source.add_faces(PackedVector3Array([d, c, a, a, c, b]), Transform3D.IDENTITY)
+
+	for building in get_tree().get_nodes_in_group("buildings"):
+		if not is_instance_valid(building) or building.is_queued_for_deletion():
+			continue
+		if not building.has_method("get_nav_obstruction_outlines"):
+			continue
+		for outline in building.get_nav_obstruction_outlines():
+			# carve = false: the bake also keeps the agent radius clear around the footprint.
+			source.add_projected_obstruction(outline, NAV_OBSTRUCTION_BOTTOM, NAV_OBSTRUCTION_HEIGHT, false)
+
 	var nav := NavigationMesh.new()
-	nav.vertices = PackedVector3Array([
-		Vector3(-half_x, y, -half_z),
-		Vector3(-half_x, y, half_z),
-		Vector3(half_x, y, half_z),
-		Vector3(half_x, y, -half_z),
-	])
-	nav.polygons = [PackedInt32Array([3, 2, 0]), PackedInt32Array([0, 2, 1])]
+	nav.agent_max_slope = NAV_MAX_SLOPE_DEG
+	nav.agent_max_climb = 0.5
+	# Path outlines may cut a corner by edge_max_error cells (0.25 m each). Radius minus
+	# that must stay above the unit's 0.4 m body, or units snag on wall ends.
+	nav.agent_radius = 0.75
+	nav.edge_max_error = 1.3
+	NavigationServer3D.bake_from_source_geometry_data(nav, source)
 	navigation_region.navigation_mesh = nav
+
+	# Apply it now rather than on a background thread: every peer must path on the same
+	# mesh from the same tick.
+	var map := get_world_3d().navigation_map
+	NavigationServer3D.map_set_use_async_iterations(map, false)
+	NavigationServer3D.region_set_use_async_iterations(navigation_region.get_rid(), false)
+	NavigationServer3D.map_force_update(map)
+	get_tree().call_group("units", "on_navigation_changed")
+
+
+# Ground surface height at a world position, for placing things on uneven maps.
+func get_ground_height(x: float, z: float) -> float:
+	if _heightfield != null:
+		return _heightfield.get_height(x, z)
+	if _terrain3d != null and is_instance_valid(_terrain3d):
+		return _terrain3d.get_surface_height(Vector3(x, 0.0, z))
+	return RESOURCE_SURFACE_Y
+
+
+func get_playable_half() -> Vector2:
+	return _nav_half
 
 
 func _clear_children(node: Node) -> void:

@@ -12,7 +12,6 @@ signal lobby_roster_updated(roster: Array)
 signal lobby_status_changed(message: String)
 signal discovered_games_updated(games: Array)
 
-var unit_spawner: MultiplayerSpawner = null
 var connection_ip: String = "127.0.0.1"
 var connection_port: int = PORT
 var local_username: String = "Player"
@@ -182,6 +181,8 @@ func get_username_for_peer(peer_id: int) -> String:
 		return str(player_usernames[peer_id])
 	if peer_id == get_local_peer_id():
 		return local_username
+	if peer_id == SimulationManager.HOSTILE_OWNER_ID:
+		return "Raiders"
 	return "Player %d" % peer_id
 
 
@@ -217,7 +218,6 @@ func disconnect_session() -> void:
 	if multiplayer.multiplayer_peer:
 		multiplayer.multiplayer_peer.close()
 		multiplayer.multiplayer_peer = null
-	unit_spawner = null
 	player_usernames.clear()
 	player_civilizations.clear()
 	lobby_roster_updated.emit([])
@@ -236,7 +236,7 @@ func start_multiplayer_game() -> void:
 	_refresh_lobby_roster()
 	# All peers load the same map the host selected.
 	sync_selected_map.rpc(MapCatalog.selected_map_id)
-	# Start every peer at tick 0 with a clean command buffer.
+	# Clean slate at tick 0; the match starts once every peer reports its scene loaded.
 	SimulationManager.reset_match.rpc(0)
 	_load_game_scene.rpc()
 
@@ -252,12 +252,13 @@ func _load_game_scene() -> void:
 
 
 func on_main_scene_ready() -> void:
-	if not _is_hosting():
+	if not _is_peer_connected():
 		return
-	await get_tree().process_frame
-	# Host army is scene-local (units_container); spawn starting sets for every joined peer.
-	for peer_id in multiplayer.get_peers():
-		_spawn_player_units(peer_id, Vector3(randf_range(-3, 3), 2.0, randf_range(-3, 3)))
+	# The map finishes loading after the units container; give physics a step with it too.
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	if _is_peer_connected():
+		SimulationManager.report_loaded.rpc_id(1)
 
 
 func host_game(port: int = PORT) -> void:
@@ -415,26 +416,23 @@ func _is_in_game() -> bool:
 	return scene != null and scene.scene_file_path == MAIN_SCENE
 
 
-# Spawn a player's full starting army (villager + infantry, etc.) via MultiplayerSpawner.
-func _spawn_player_units(p_id, pos: Vector3 = Vector3.ZERO) -> void:
-	if unit_spawner == null:
-		unit_spawner = get_tree().root.find_child("MultiplayerSpawner", true, false) as MultiplayerSpawner
-	if unit_spawner == null:
-		printerr("CRITICAL: MultiplayerSpawner not found in scene tree!")
-		return
-
-	var civ_id := get_civilization_for_peer(p_id)
-	var starting: Array = CivilizationCatalog.get_starting_units(civ_id)
-	for i in starting.size():
-		var unit_type := str(starting[i])
-		var spawn_data = {
-			"peer_id": p_id,
-			"unit_type": unit_type,
-			"unit_id": "%d_%s" % [p_id, unit_type],
-			"position": pos + Vector3(float(i) * 1.8, 0.0, 0.0),
-			"civ_id": civ_id,
-		}
-		unit_spawner.spawn(spawn_data)
+# Host only: starting armies of the joined players (the host's own is part of the scene).
+func build_starting_units() -> Array:
+	var spawns: Array = []
+	for peer_id in multiplayer.get_peers():
+		var origin := Vector3(randf_range(-3, 3), 2.0, randf_range(-3, 3))
+		var civ_id := get_civilization_for_peer(peer_id)
+		var starting: Array = CivilizationCatalog.get_starting_units(civ_id)
+		for i in starting.size():
+			var unit_type := str(starting[i])
+			spawns.append({
+				"peer_id": peer_id,
+				"unit_type": unit_type,
+				"unit_id": "%d_%s" % [peer_id, unit_type],
+				"position": origin + Vector3(float(i) * 1.8, 0.0, 0.0),
+				"civ_id": civ_id,
+			})
+	return spawns
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -452,18 +450,13 @@ func _is_text_field_focused() -> bool:
 
 
 func _on_peer_connected(id: int) -> void:
+	# A running match cannot be joined: the newcomer would miss everything that has happened.
+	# Dropped through the multiplayer API, so the host also stops sending to them at once.
+	if _is_hosting() and _is_in_game():
+		(multiplayer as SceneMultiplayer).disconnect_peer.call_deferred(id)
+		return
 	_refresh_lobby_roster()
 	lobby_status_changed.emit("Player %d joined" % id)
-
-	# Keep client ticks aligned with the host (lobby AND in-match).
-	if _is_hosting():
-		SimulationManager.sync_tick.rpc_id(id, id, SimulationManager.current_tick)
-
-	if not _is_in_game():
-		return
-
-	if _is_hosting():
-		_spawn_player_units(id, Vector3(randf_range(-3, 3), 2.0, randf_range(-3, 3)))
 
 
 func _on_peer_disconnected(id: int) -> void:
@@ -477,6 +470,8 @@ func _on_peer_disconnected(id: int) -> void:
 	# Free every unit owned by the disconnected peer (villager + infantry, …).
 	for unit in find_units_by_owner(id):
 		unit.queue_free()
+	if _is_hosting():
+		SimulationManager.start_if_everyone_loaded() # they may have left while loading
 
 
 func find_unit_by_owner(owner_id: int) -> Node:

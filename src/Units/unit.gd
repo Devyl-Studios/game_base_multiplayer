@@ -1,7 +1,10 @@
 extends CharacterBody3D
 
 # Player-owned unit: movement is driven by SimulationManager's deterministic tick,
-# not _physics_process. Visuals (walk animation) run locally from synced velocity.
+# not _physics_process. The rigged character and its animations live in unit_model.gd.
+#
+# Units sit on physics layer 3 and only collide with layer 1 (ground, buildings, walls).
+# They push each other apart softly instead, so a crowd can never wedge itself solid.
 
 const DEFAULT_MOVE_SPEED = 5.0
 const GRAVITY = 9.8
@@ -24,164 +27,229 @@ const UNIT_TYPE_INFANTRY := "infantry"
 @export var move_speed: float = DEFAULT_MOVE_SPEED
 @export var unit_class: String = "Civilian"
 
-@onready var navigation_agent: NavigationAgent3D = $NavigationAgent3D
-@onready var visuals: Node3D = $visuals
-@onready var body_mesh: MeshInstance3D = $visuals/MeshInstance3D
-@onready var direction_mesh: MeshInstance3D = $visuals/MeshInstance3D2
-@onready var villager_model: Node3D = $visuals/Walking
-@onready var nav_agent = $NavigationAgent3D
+@onready var model: Node3D = $visuals
 
-var target_position: Vector3
-var grid_speed: float = 0.5 # Legacy; unused by current nav-based movement.
+# --- Path following ---
+# Waypoints come straight from the nav map and are followed on the XZ plane, so bumps
+# between the nav mesh and the real ground can never hide a waypoint from the unit.
+const WAYPOINT_REACHED := 0.3
+const DESTINATION_REACHED := 0.08
+const STUCK_CHECK_SEC := 0.75
+const STUCK_MIN_PROGRESS := 0.25 # metres per check
+const STUCK_MAX_RETRIES := 3
+var _path := PackedVector3Array()
+var _path_index := 0
+var _destination := Vector3.ZERO
+var _pace := INF # speed cap while marching in a group, so it arrives together
+var _stuck_timer := 0.0
+var _stuck_origin := Vector3.ZERO
+var _stuck_retries := 0
 
-# Procedural meshes spawned at runtime for infantry role markers (spear / shield).
-var _role_marker: MeshInstance3D = null
-var _secondary_marker: MeshInstance3D = null
+# --- Crowd separation ---
+const SEPARATION_DISTANCE := 0.95
+const SEPARATION_SPEED := 2.0
 
-# --- Walk animation (Walking.fbx under visuals/Walking) ---
-var _anim_player: AnimationPlayer = null
-var _walk_anim_name: String = ""
-var _is_playing_walk: bool = false
-const WALK_ANIM_SPEED_THRESHOLD := 0.15
+# --- Melee combat ---
+# A swing takes ATTACK_INTERVAL; damage lands at ATTACK_IMPACT, and only if the target is
+# still in reach with nothing solid in between at that moment.
+const MELEE_REACH := 0.9 # added to the unit's attack_range, centre to centre
+const REACH_GRACE := 0.4 # extra reach at impact, so a tiny step back is not a dodge
+const MAX_REACH_HEIGHT := 1.6
+const ATTACK_INTERVAL := 1.3
+const ATTACK_SWING := 0.9
+const ATTACK_IMPACT := 0.4
+const CHASE_REPATH_SEC := 0.4
+const AGGRO_RADIUS := 8.0
+const AGGRO_SCAN_SEC := 0.25
+const LEASH_RADIUS := 16.0 # self-started fights are dropped this far from the post
+const CHEST := Vector3(0.0, 1.0, 0.0)
+const SOLID_LAYER := 1
+const CORPSE_SEC := 5.0
+var is_dead := false
+var _attack_target: Node3D = null
+var _attack_ordered := false # true for a player order, false when self-started
+var _swing_time := -1.0 # seconds into the current swing, negative when not swinging
+var _swing_landed := false
+var _chase_timer := 0.0
+var _scan_timer := 0.0
+var _post := Vector3.ZERO
 
 # --- Construction ---
 # Build jobs come from explicit orders only (right-click building → BUILD, or PLACE_FOUNDATION).
 var _build_target: Node3D = null
 const BUILD_TOUCH_DISTANCE := 1.5 # metres from building edge to finish construction
 
+# --- Gathering (villagers only) ---
+# GATHER order → walk to node → harvest until full → walk to drop-off → deposit → repeat.
+# All of it advances inside deterministic_update, so every peer simulates the same trips.
+enum GatherState { NONE, TO_NODE, HARVESTING, TO_DROPOFF, WAITING_FOR_DROPOFF }
+const CARRY_CAPACITY := 10
+const GATHER_RATE_PER_SEC := {
+	"food": 0.8,
+	"wood": 0.7,
+	"gold": 0.6,
+	"stone": 0.5,
+}
+const GATHER_TOUCH_DISTANCE := 1.2 # metres from node edge to start harvesting
+const DEPOSIT_TOUCH_DISTANCE := 1.5 # metres from drop-off edge to deposit
+# Paths stop at the edge of the nav mesh, which can be short of the target itself, so a
+# villager whose path has ended this close still counts as having arrived.
+const ARRIVAL_SLACK := 3.0
+const GATHER_RETARGET_RADIUS := 14.0 # look this far for a replacement when a node runs out
+const DROPOFF_RETRY_SEC := 1.0
+
+var _gather_state: int = GatherState.NONE
+var _gather_node: Node3D = null
+var _gather_resource: String = ""
+var _gather_node_position: Vector3 = Vector3.ZERO
+var _gather_progress: float = 0.0
+var _dropoff_target: Node3D = null
+var _dropoff_wait: float = 0.0
+var _carry_type: String = ""
+var _carry_amount: int = 0
+
 
 func _ready():
 	add_to_group("units") # SimulationManager calls deterministic_update on this group
 	health = max_health
-	_setup_walk_animation()
-	_apply_role_visuals()
-	call_deferred("_setup_navigation_agent")
-
-
-func _setup_navigation_agent():
-	await get_tree().physics_frame # nav map must exist before the agent can path
-	nav_agent.set_velocity(Vector3.ZERO)
-
-
-func _setup_walk_animation() -> void:
-	if villager_model == null:
-		return
-	_anim_player = villager_model.find_child("AnimationPlayer", true, false) as AnimationPlayer
-	if _anim_player == null:
-		push_warning("Unit: no AnimationPlayer found under visuals/Walking")
-		return
-
-	var anim_names := _anim_player.get_animation_list()
-	if anim_names.is_empty():
-		push_warning("Unit: AnimationPlayer has no animations")
-		return
-
-	var source_anim_name := ""
-	for anim_name in anim_names:
-		if "walk" in String(anim_name).to_lower():
-			source_anim_name = anim_name
-			break
-	if source_anim_name == "":
-		source_anim_name = anim_names[0]
-
-	_walk_anim_name = _prepare_in_place_walk_animation(source_anim_name)
-	if _walk_anim_name == "":
-		_walk_anim_name = source_anim_name
-
-	# Sim tick is ~5 ms; advance animation on render frames so the cycle stays smooth.
-	_anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
-
-
-# FBX imports are read-only — duplicate the clip, strip root motion, store in a local library.
-func _prepare_in_place_walk_animation(anim_name: String) -> String:
-	var source := _anim_player.get_animation(anim_name)
-	if source == null:
-		return ""
-
-	var anim: Animation = source.duplicate(true) as Animation
-	anim.loop_mode = Animation.LOOP_LINEAR
-	_strip_root_motion(anim)
-
-	const LOCAL_LIBRARY := "unit"
-	const LOCAL_CLIP := "walk"
-	var local_path := "%s/%s" % [LOCAL_LIBRARY, LOCAL_CLIP]
-
-	if _anim_player.has_animation_library(LOCAL_LIBRARY):
-		_anim_player.remove_animation_library(LOCAL_LIBRARY)
-
-	var library := AnimationLibrary.new()
-	library.add_animation(LOCAL_CLIP, anim)
-	_anim_player.add_animation_library(LOCAL_LIBRARY, library)
-	return local_path
-
-
-# CharacterBody3D owns world movement; zero horizontal bone drift so loops don't snap.
-func _strip_root_motion(anim: Animation) -> void:
-	for track_idx in range(anim.get_track_count()):
-		if anim.track_get_type(track_idx) != Animation.TYPE_POSITION_3D:
-			continue
-		for key_idx in range(anim.track_get_key_count(track_idx)):
-			var pos: Vector3 = anim.track_get_key_value(track_idx, key_idx)
-			anim.track_set_key_value(track_idx, key_idx, Vector3(0.0, pos.y, 0.0))
-
-
-func _update_walk_animation() -> void:
-	if _anim_player == null or _walk_anim_name == "" or not villager_model.visible:
-		return
-
-	var horizontal_speed := Vector3(velocity.x, 0.0, velocity.z).length()
-	var should_walk := horizontal_speed > WALK_ANIM_SPEED_THRESHOLD \
-		and not navigation_agent.is_navigation_finished()
-
-	if should_walk:
-		var anim_base := move_speed if move_speed > 0.0 else DEFAULT_MOVE_SPEED
-		_anim_player.speed_scale = clampf(horizontal_speed / anim_base, 0.6, 1.4)
-		if not _is_playing_walk or _anim_player.current_animation != _walk_anim_name:
-			_anim_player.play(_walk_anim_name)
-			_is_playing_walk = true
-	elif _is_playing_walk:
-		_anim_player.stop(true) # keep_state avoids bind-pose pop when stopping
-		_is_playing_walk = false
+	_post = global_position
+	_stuck_origin = global_position
+	_refresh_model()
 
 
 # Called once per simulation tick on every peer — must stay deterministic.
 func deterministic_update(tick_delta: float):
-	navigation_agent.set_velocity(velocity)
-
-	var move_velocity = Vector3.ZERO
-	if not navigation_agent.is_navigation_finished():
-		var next_p = navigation_agent.get_next_path_position()
-		var dir = global_position.direction_to(next_p)
-		move_velocity = Vector3(dir.x, 0, dir.z) * move_speed
-		handle_rotation(tick_delta)
+	var move_velocity := _follow_path(tick_delta)
+	if move_velocity.length_squared() > 0.01:
+		_face(move_velocity, tick_delta)
+	var slide := move_velocity + _separation()
 
 	if not is_on_floor():
 		velocity.y -= GRAVITY * tick_delta
 	else:
 		velocity.y = -0.1 # small downward bias keeps is_on_floor() stable
 
-	velocity.x = move_velocity.x
-	velocity.z = move_velocity.z
+	velocity.x = slide.x
+	velocity.z = slide.z
 	move_and_slide()
+	_check_stuck(tick_delta)
 
-	_update_walk_animation() # visual only; not part of sim state
 	_try_complete_build()
+	_update_gather(tick_delta)
+	_update_combat(tick_delta)
+	_update_model(move_velocity.length(), tick_delta)
 
 
-# Standard move order — clears any build job so the villager is free to go elsewhere.
-func set_movement_target(target: Vector3):
+func is_moving() -> bool:
+	return _path_index < _path.size()
+
+
+func _move_to(target: Vector3) -> void:
+	_pace = INF
+	_stuck_retries = 0
+	_set_path(target)
+
+
+func _stop_moving() -> void:
+	_path = PackedVector3Array()
+	_path_index = 0
+
+
+func _set_path(target: Vector3) -> void:
+	_destination = target
+	_path = NavigationServer3D.map_get_path(get_world_3d().navigation_map, global_position, target, true)
+	_path_index = 1 if _path.size() > 1 else 0 # point 0 is where we already are
+	_stuck_timer = 0.0
+	_stuck_origin = global_position
+
+
+# The map re-baked (new building or wall): route around it if we were on the move.
+func on_navigation_changed() -> void:
+	if is_moving():
+		_set_path(_destination)
+
+
+func _follow_path(tick_delta: float) -> Vector3:
+	while is_moving():
+		var offset := _path[_path_index] - global_position
+		offset.y = 0.0
+		var distance := offset.length()
+		var is_last := _path_index == _path.size() - 1
+		if distance <= (DESTINATION_REACHED if is_last else WAYPOINT_REACHED):
+			_path_index += 1
+			continue
+		# Slow down for the final step instead of overshooting and jittering.
+		return offset / distance * minf(minf(move_speed, _pace), distance / tick_delta)
+	return Vector3.ZERO
+
+
+func _check_stuck(tick_delta: float) -> void:
+	if not is_moving():
+		return
+	_stuck_timer += tick_delta
+	if _stuck_timer < STUCK_CHECK_SEC:
+		return
+	var progress := _flat_distance_to(_stuck_origin)
+	_stuck_timer = 0.0
+	_stuck_origin = global_position
+	if progress >= STUCK_MIN_PROGRESS:
+		_stuck_retries = 0
+		return
+	_stuck_retries += 1
+	if _stuck_retries > STUCK_MAX_RETRIES:
+		_stop_moving()
+	else:
+		_set_path(_destination)
+
+
+# Soft push away from overlapping neighbours, same result on every peer.
+func _separation() -> Vector3:
+	var push := Vector3.ZERO
+	for other in get_tree().get_nodes_in_group("units"):
+		if other == self:
+			continue
+		var away: Vector3 = global_position - other.global_position
+		if absf(away.y) > 2.0:
+			continue
+		away.y = 0.0
+		var distance := away.length()
+		if distance >= SEPARATION_DISTANCE:
+			continue
+		if distance < 0.01:
+			# Exactly stacked: split along a fixed axis, by name so both agree.
+			away = Vector3.RIGHT if str(name) < str(other.name) else Vector3.LEFT
+			distance = 1.0
+			push += away
+		else:
+			push += away / distance * (1.0 - distance / SEPARATION_DISTANCE)
+	return push.limit_length(1.0) * SEPARATION_SPEED
+
+
+func _flat_distance_to(pos: Vector3) -> float:
+	return Vector2(global_position.x - pos.x, global_position.z - pos.z).length()
+
+
+# Standard move order — clears any build or gather job so the villager is free to go
+# elsewhere. Anything already carried is kept until the next deposit.
+func set_movement_target(target: Vector3, pace: float = INF):
 	_build_target = null
-	nav_agent.target_position = target
+	_clear_gather_task()
+	_clear_attack()
+	_post = target
+	_move_to(target)
+	_pace = pace
 
 
 # Sent after PLACE_FOUNDATION or BUILD commands — path to the building shell, not its centre.
 func assign_build_task(building: Node3D) -> void:
+	_clear_gather_task()
+	_clear_attack()
 	_build_target = building
 	if building != null and is_instance_valid(building):
 		if building.has_method("get_approach_position"):
-			nav_agent.target_position = building.get_approach_position(global_position)
+			_move_to(building.get_approach_position(global_position))
 		else:
-			nav_agent.target_position = building.global_position
+			_move_to(building.global_position)
 
 
 func _get_unit_owner_peer() -> int:
@@ -226,17 +294,321 @@ func _try_complete_build() -> void:
 		_build_target = null
 		return
 
-	if _distance_to_building_edge(building, global_position) > BUILD_TOUCH_DISTANCE:
+	if not _has_arrived(_distance_to_building_edge(building, global_position), BUILD_TOUCH_DISTANCE):
 		return
 
 	if building.has_method("complete_construction"):
 		building.complete_construction()
+	model.play_once(model.CLIP_PICK, 0.8)
 	_build_target = null
-	nav_agent.target_position = global_position
+	_stop_moving()
+
+
+# Sent by the GATHER command. Switching resource type drops whatever was being carried.
+func assign_gather_task(node: Node3D) -> void:
+	if unit_type != UNIT_TYPE_VILLAGER or not _is_harvestable(node):
+		return
+
+	_clear_attack()
+	_build_target = null
+	_dropoff_target = null
+	_gather_node = node
+	_gather_resource = str(node.resource_type)
+	_gather_node_position = node.global_position
+	_gather_progress = 0.0
+	if _carry_amount > 0 and _carry_type != _gather_resource:
+		_carry_amount = 0
+	_carry_type = _gather_resource
+
+	if _carry_amount >= CARRY_CAPACITY:
+		_begin_return_to_dropoff()
+	else:
+		_walk_to_gather_node()
+
+
+func is_gathering() -> bool:
+	return _gather_state != GatherState.NONE
+
+
+func _clear_gather_task() -> void:
+	_gather_state = GatherState.NONE
+	_gather_node = null
+	_dropoff_target = null
+	_gather_progress = 0.0
+
+
+# Untyped on purpose: a depleted node is freed, and a freed object fails a typed argument.
+func _is_harvestable(node) -> bool:
+	if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
+		return false
+	return node.has_method("is_depleted") and not node.is_depleted()
+
+
+func _walk_to_gather_node() -> void:
+	_gather_state = GatherState.TO_NODE
+	_gather_node_position = _gather_node.global_position
+	_move_to(_gather_node.get_approach_position(global_position))
+
+
+func _begin_return_to_dropoff() -> void:
+	_dropoff_target = SimulationManager.find_nearest_dropoff(_get_unit_owner_peer(), global_position)
+	if _dropoff_target == null:
+		# No town hall yet (or it is still a foundation): hold position and retry.
+		_gather_state = GatherState.WAITING_FOR_DROPOFF
+		_dropoff_wait = 0.0
+		_stop_moving()
+		return
+
+	_gather_state = GatherState.TO_DROPOFF
+	if _dropoff_target.has_method("get_approach_position"):
+		_move_to(_dropoff_target.get_approach_position(global_position))
+	else:
+		_move_to(_dropoff_target.global_position)
+
+
+# The assigned node ran out: move on to a nearby node of the same resource, otherwise
+# bank what is being carried and stop.
+func _retarget_or_finish() -> void:
+	var replacement := SimulationManager.find_nearest_resource_node(
+		_gather_node_position, _gather_resource, GATHER_RETARGET_RADIUS)
+	if replacement != null:
+		_gather_node = replacement
+		_gather_progress = 0.0
+		if _carry_amount >= CARRY_CAPACITY:
+			_begin_return_to_dropoff()
+		else:
+			_walk_to_gather_node()
+		return
+
+	_gather_node = null
+	if _carry_amount > 0:
+		_begin_return_to_dropoff()
+	else:
+		_clear_gather_task()
+		_stop_moving()
+
+
+func _update_gather(tick_delta: float) -> void:
+	match _gather_state:
+		GatherState.NONE:
+			return
+
+		GatherState.TO_NODE:
+			if not _is_harvestable(_gather_node):
+				_retarget_or_finish()
+				return
+			if _has_arrived(float(_gather_node.distance_from_edge(global_position)), GATHER_TOUCH_DISTANCE):
+				_gather_state = GatherState.HARVESTING
+				_stop_moving()
+			elif not is_moving():
+				_clear_gather_task() # path ended too far away: the node is unreachable
+
+		GatherState.HARVESTING:
+			if not _is_harvestable(_gather_node):
+				_retarget_or_finish()
+				return
+			_gather_progress += float(GATHER_RATE_PER_SEC.get(_gather_resource, 0.5)) * tick_delta
+			var whole := int(_gather_progress)
+			if whole > 0:
+				_gather_progress -= float(whole)
+				var room := CARRY_CAPACITY - _carry_amount
+				_carry_amount += int(_gather_node.take(mini(whole, room)))
+				_carry_type = _gather_resource
+			if _carry_amount >= CARRY_CAPACITY:
+				_begin_return_to_dropoff()
+
+		GatherState.TO_DROPOFF:
+			if _dropoff_target == null or not is_instance_valid(_dropoff_target):
+				_begin_return_to_dropoff()
+				return
+			if not _has_arrived(_distance_to_building_edge(_dropoff_target, global_position), DEPOSIT_TOUCH_DISTANCE):
+				if not is_moving():
+					_gather_state = GatherState.WAITING_FOR_DROPOFF # cut off: retry shortly
+					_dropoff_wait = 0.0
+				return
+			PlayerState.add_resource(_get_unit_owner_peer(), _carry_type, _carry_amount)
+			_carry_amount = 0
+			_dropoff_target = null
+			if _is_harvestable(_gather_node):
+				_walk_to_gather_node()
+			else:
+				_retarget_or_finish()
+
+		GatherState.WAITING_FOR_DROPOFF:
+			_dropoff_wait += tick_delta
+			if _dropoff_wait >= DROPOFF_RETRY_SEC:
+				_begin_return_to_dropoff()
+
+
+func _has_arrived(edge_distance: float, touch_distance: float) -> bool:
+	if edge_distance <= touch_distance:
+		return true
+	return not is_moving() and edge_distance <= ARRIVAL_SLACK
+
+
+func _get_task_label() -> String:
+	if _is_valid_enemy(_attack_target):
+		return "Attacking %s" % _attack_target.unit_display_name
+	match _gather_state:
+		GatherState.TO_NODE:
+			return "Going to gather %s" % _gather_resource
+		GatherState.HARVESTING:
+			return "Gathering %s" % _gather_resource
+		GatherState.TO_DROPOFF:
+			return "Returning %s" % _carry_type
+		GatherState.WAITING_FOR_DROPOFF:
+			return "No reachable Town Hall to drop off"
+	if _build_target != null and is_instance_valid(_build_target):
+		return "Building"
+	return ""
+
+
+# --- Combat ---
+
+# Sent by the ATTACK command.
+func assign_attack_task(target: Node3D) -> void:
+	if not _is_valid_enemy(target):
+		return
+	_build_target = null
+	_clear_gather_task()
+	_start_attack(target, true)
+
+
+# Untyped on purpose: the target may already have been freed.
+func _is_valid_enemy(target) -> bool:
+	if target == null or not is_instance_valid(target) or target.is_queued_for_deletion():
+		return false
+	return not target.is_dead and int(target.owner_id) != int(owner_id)
+
+
+func _start_attack(target: Node3D, ordered: bool) -> void:
+	_attack_target = target
+	_attack_ordered = ordered
+	_chase_timer = 0.0
+
+
+func _clear_attack() -> void:
+	_attack_target = null
+	_swing_time = -1.0
+
+
+func _update_combat(tick_delta: float) -> void:
+	# A swing always plays out, even if the target dies or leaves halfway through.
+	if _swing_time >= 0.0:
+		_swing_time += tick_delta
+		if not _swing_landed and _swing_time >= ATTACK_IMPACT:
+			_swing_landed = true
+			if _is_valid_enemy(_attack_target) and _can_hit(_attack_target, REACH_GRACE):
+				_attack_target.take_hit(attack_damage, self)
+		if _swing_time >= ATTACK_INTERVAL:
+			_swing_time = -1.0
+
+	if not _is_valid_enemy(_attack_target):
+		if _attack_target != null:
+			_clear_attack()
+			if _attack_ordered:
+				_post = global_position
+			_stop_moving()
+			_return_to_post()
+		_look_for_enemies(tick_delta)
+		return
+
+	if _can_hit(_attack_target, 0.0):
+		_stop_moving()
+		_face(_attack_target.global_position - global_position, tick_delta)
+		if _swing_time < 0.0:
+			_swing_time = 0.0
+			_swing_landed = false
+			model.play_once(model.CLIP_ATTACK, ATTACK_SWING)
+		return
+
+	if not _attack_ordered and _flat_distance_to(_post) > LEASH_RADIUS:
+		_clear_attack()
+		_return_to_post()
+		return
+	_chase_timer -= tick_delta
+	if _chase_timer <= 0.0:
+		_chase_timer = CHASE_REPATH_SEC
+		var goal: Vector3 = _attack_target.global_position
+		if not is_moving() or _destination.distance_to(goal) > 0.5:
+			_move_to(goal)
+
+
+# In reach, and no wall or building between the two chests.
+func _can_hit(target: Node3D, extra_reach: float) -> bool:
+	if absf(target.global_position.y - global_position.y) > MAX_REACH_HEIGHT:
+		return false
+	if _flat_distance_to(target.global_position) > attack_range + MELEE_REACH + extra_reach:
+		return false
+	var query := PhysicsRayQueryParameters3D.create(
+		global_position + CHEST, target.global_position + CHEST, SOLID_LAYER)
+	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+
+
+# Idle soldiers defend the area around their post; villagers only fight when ordered.
+func _look_for_enemies(tick_delta: float) -> void:
+	if unit_type == UNIT_TYPE_VILLAGER or is_moving():
+		return
+	_scan_timer -= tick_delta
+	if _scan_timer > 0.0:
+		return
+	_scan_timer = AGGRO_SCAN_SEC
+	var best: Node3D = null
+	var best_distance := AGGRO_RADIUS
+	for other in get_tree().get_nodes_in_group("units"):
+		if not _is_valid_enemy(other):
+			continue
+		var distance := _flat_distance_to(other.global_position)
+		if distance < best_distance:
+			best_distance = distance
+			best = other
+	if best != null:
+		_start_attack(best, false)
+
+
+func _return_to_post() -> void:
+	if unit_type != UNIT_TYPE_VILLAGER and _flat_distance_to(_post) > 1.0:
+		_move_to(_post)
+
+
+func take_hit(raw_damage: float, attacker: Node3D) -> void:
+	if is_dead:
+		return
+	apply_damage(maxf(1.0, raw_damage - armor))
+	if is_dead:
+		return
+	if _swing_time < 0.0 or _swing_time >= ATTACK_SWING: # never cut a swing short
+		model.play_once(model.CLIP_HIT, 0.35)
+	if unit_type != UNIT_TYPE_VILLAGER and not is_moving() and not _is_valid_enemy(_attack_target) \
+			and _is_valid_enemy(attacker):
+		_start_attack(attacker, false)
 
 
 func apply_damage(amount: float) -> void:
+	if is_dead:
+		return
 	health = clampf(health - amount, 0.0, max_health)
+	model.set_health_ratio(get_health_ratio())
+	if health <= 0.0:
+		_die()
+
+
+func _die() -> void:
+	is_dead = true
+	_stop_moving()
+	_clear_gather_task()
+	_clear_attack()
+	_build_target = null
+	velocity = Vector3.ZERO
+	remove_from_group("units") # no more ticks, targeting or minimap dot
+	collision_layer = 0
+	model.play_death()
+	get_tree().call_group("rts_camera", "on_unit_died", self)
+	get_tree().create_timer(CORPSE_SEC).timeout.connect(_remove_corpse)
+
+
+func _remove_corpse() -> void:
+	queue_free()
 
 
 func get_health_ratio() -> float:
@@ -261,6 +633,10 @@ func get_vitals() -> Dictionary:
 		"civilization": CivilizationCatalog.get_display_name(civilization_id),
 		"unit_type": unit_type,
 		"can_build": unit_type == UNIT_TYPE_VILLAGER,
+		"carry_type": _carry_type,
+		"carry_amount": _carry_amount,
+		"carry_capacity": CARRY_CAPACITY,
+		"task": _get_task_label(),
 	}
 
 
@@ -284,129 +660,41 @@ func apply_unit_definition(civ_id: String, type_id: String) -> void:
 	attack_range = float(stats.get("attack_range", attack_range))
 	move_speed = float(stats.get("move_speed", DEFAULT_MOVE_SPEED))
 	health = max_health
-	_apply_role_visuals()
+	_refresh_model()
 
 
 func apply_civilization(civ_id: String) -> void:
 	apply_unit_definition(civ_id, unit_type)
 
 
-func _apply_role_visuals() -> void:
-	if visuals == null:
+func on_selection_changed(selected_units: Array) -> void:
+	model.set_selected(self in selected_units)
+
+
+func _refresh_model() -> void:
+	if not is_inside_tree() or model == null:
+		return # _ready() builds it once the unit is in the scene
+	var own := MultiPlayerManager.is_local_owner(self)
+	model.setup(unit_type, Color(0.35, 0.85, 1.0) if own else Color(0.95, 0.3, 0.22))
+
+
+func _face(direction: Vector3, tick_delta: float) -> void:
+	direction.y = 0.0
+	if direction.length_squared() < 0.0001:
 		return
-	_clear_role_markers()
-
-	var is_infantry := unit_type == UNIT_TYPE_INFANTRY
-
-	if villager_model:
-		villager_model.visible = not is_infantry
-	if body_mesh:
-		body_mesh.visible = is_infantry
-	if direction_mesh:
-		direction_mesh.visible = is_infantry
-
-	if body_mesh:
-		var mat := StandardMaterial3D.new()
-		mat.roughness = 0.85
-		if is_infantry:
-			mat.albedo_color = Color(0.28, 0.32, 0.4)
-			body_mesh.scale = Vector3(1.15, 1.05, 1.15)
-		else:
-			mat.albedo_color = Color(0.55, 0.42, 0.28)
-			body_mesh.scale = Vector3(1.0, 1.0, 1.0)
-		body_mesh.material_override = mat
-
-	if is_infantry:
-		_build_infantry_markers()
+	basis = basis.slerp(Basis.looking_at(direction.normalized()), minf(10.0 * tick_delta, 1.0)).orthonormalized()
 
 
-func _clear_role_markers() -> void:
-	if _role_marker and is_instance_valid(_role_marker):
-		_role_marker.queue_free()
-	if _secondary_marker and is_instance_valid(_secondary_marker):
-		_secondary_marker.queue_free()
-	_role_marker = null
-	_secondary_marker = null
-
-
-func _build_villager_markers() -> void:
-	_role_marker = MeshInstance3D.new()
-	var pole := CylinderMesh.new()
-	pole.top_radius = 0.04
-	pole.bottom_radius = 0.04
-	pole.height = 0.9
-	_role_marker.mesh = pole
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.45, 0.28, 0.12)
-	_role_marker.material_override = mat
-	_role_marker.position = Vector3(0.35, 1.15, 0.05)
-	_role_marker.rotation_degrees = Vector3(0, 0, 55)
-	visuals.add_child(_role_marker)
-
-	_secondary_marker = MeshInstance3D.new()
-	var head := BoxMesh.new()
-	head.size = Vector3(0.18, 0.18, 0.18)
-	_secondary_marker.mesh = head
-	var head_mat := StandardMaterial3D.new()
-	head_mat.albedo_color = Color(0.5, 0.5, 0.52)
-	_secondary_marker.material_override = head_mat
-	_secondary_marker.position = Vector3(0.7, 1.4, 0.05)
-	visuals.add_child(_secondary_marker)
-
-
-func _build_infantry_markers() -> void:
-	_role_marker = MeshInstance3D.new()
-	var spear := CylinderMesh.new()
-	spear.top_radius = 0.03
-	spear.bottom_radius = 0.035
-	spear.height = 1.6
-	_role_marker.mesh = spear
-	var spear_mat := StandardMaterial3D.new()
-	spear_mat.albedo_color = Color(0.65, 0.65, 0.7)
-	_role_marker.material_override = spear_mat
-	_role_marker.position = Vector3(0.4, 1.3, 0.0)
-	_role_marker.rotation_degrees = Vector3(8, 0, 12)
-	visuals.add_child(_role_marker)
-
-	var tip := MeshInstance3D.new()
-	var tip_mesh := PrismMesh.new()
-	tip_mesh.size = Vector3(0.12, 0.25, 0.08)
-	tip.mesh = tip_mesh
-	var tip_mat := StandardMaterial3D.new()
-	tip_mat.albedo_color = Color(0.8, 0.82, 0.9)
-	tip.material_override = tip_mat
-	tip.position = Vector3(0.0, 0.9, 0.0)
-	_role_marker.add_child(tip)
-
-	_secondary_marker = MeshInstance3D.new()
-	var shield := CylinderMesh.new()
-	shield.top_radius = 0.28
-	shield.bottom_radius = 0.28
-	shield.height = 0.08
-	_secondary_marker.mesh = shield
-	var shield_mat := StandardMaterial3D.new()
-	shield_mat.albedo_color = Color(0.35, 0.2, 0.15)
-	_secondary_marker.material_override = shield_mat
-	_secondary_marker.position = Vector3(-0.38, 1.05, 0.15)
-	_secondary_marker.rotation_degrees = Vector3(90, 0, 25)
-	visuals.add_child(_secondary_marker)
-
-
-func handle_rotation(delta: float):
-	var horizontal_velocity = Vector3(velocity.x, 0, velocity.z)
-
-	if horizontal_velocity.length() > 0.1:
-		var target_dir = horizontal_velocity.normalized()
-		var target_basis = Basis.looking_at(target_dir)
-		basis = basis.slerp(target_basis, 10.0 * delta).orthonormalized()
-
-
-# Avoidance callback — only the server applies this path; clients follow synced position.
-func _on_navigation_agent_3d_velocity_computed(safe_velocity: Vector3) -> void:
-	if not MultiPlayerManager.is_offline_or_server():
+# Cosmetic, apart from turning to face the work.
+func _update_model(ground_speed: float, tick_delta: float) -> void:
+	if is_dead:
 		return
-
-	velocity.x = safe_velocity.x
-	velocity.z = safe_velocity.z
-	move_and_slide()
-	_update_walk_animation()
+	if is_on_floor():
+		model.align_ring(get_floor_normal())
+	if ground_speed > 0.2:
+		model.show_activity(model.CLIP_RUN, ground_speed)
+	elif _gather_state == GatherState.HARVESTING and _is_harvestable(_gather_node):
+		_face(_gather_node.global_position - global_position, tick_delta)
+		model.show_activity(model.CLIP_PICK if _gather_resource == "food" else model.CLIP_CHOP)
+	else:
+		model.show_activity(model.CLIP_IDLE)

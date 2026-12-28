@@ -36,7 +36,8 @@ var _civ_label: Label = null
 @export var own_color: Color = Color(0.35, 0.85, 1.0, 1.0)
 @export var enemy_color: Color = Color(0.95, 0.35, 0.28, 1.0)
 
-var _selected_unit: Node3D = null
+var _selected_units: Array[CharacterBody3D] = []
+var _selected_unit: Node3D = null # set only when exactly one unit is selected
 var _selected_building: Node3D = null
 
 
@@ -68,7 +69,9 @@ func _ensure_civ_label() -> void:
 
 func _process(_delta: float) -> void:
 	_refresh_top_bar()
-	if is_instance_valid(_selected_unit) and _selected_unit.has_method("get_vitals"):
+	if _selected_units.size() > 1:
+		_refresh_group_vitals()
+	elif is_instance_valid(_selected_unit) and _selected_unit.has_method("get_vitals"):
 		_refresh_unit_vitals(_selected_unit.get_vitals())
 		_refresh_owner_label(_selected_unit)
 	elif is_instance_valid(_selected_building) and _selected_building.has_method("get_vitals"):
@@ -79,24 +82,16 @@ func _process(_delta: float) -> void:
 	minimap.queue_redraw()
 
 
-func set_selected_unit(unit: Node3D) -> void:
-	_selected_unit = unit
-	if unit != null:
-		_selected_building = null
-	_refresh_selection()
-
-
-func set_selected_building(building: Node3D) -> void:
+func set_selection(units: Array[CharacterBody3D], building: Node3D) -> void:
+	_selected_units = units
+	_selected_unit = units[0] if units.size() == 1 else null
 	_selected_building = building
-	if building != null:
-		_selected_unit = null
+	minimap.selected_units = units
 	_refresh_selection()
 
 
 func _clear_selection() -> void:
-	_selected_unit = null
-	_selected_building = null
-	_show_empty_selection()
+	set_selection([] as Array[CharacterBody3D], null)
 
 
 func _refresh_selection() -> void:
@@ -104,6 +99,10 @@ func _refresh_selection() -> void:
 	_clear_train_buttons()
 	build_menu.visible = false
 	train_menu.visible = false
+
+	if _selected_units.size() > 1:
+		_show_group_selection()
+		return
 
 	if _selected_unit != null and _selected_unit.has_method("get_vitals"):
 		_show_unit_selection(_selected_unit.get_vitals())
@@ -172,13 +171,29 @@ func _happiness_color(happiness: String) -> Color:
 			return Color(0.95, 0.4, 0.35, 1.0)
 
 
+# Grey out anything the player cannot currently pay for (or has no room to house).
 func _refresh_train_button_states(owner_id: int) -> void:
-	if not train_menu.visible:
-		return
-	var can_train := TownState.can_train_unit(owner_id)
-	for child in train_buttons.get_children():
-		if child is Button:
-			child.disabled = not can_train
+	if train_menu.visible:
+		var can_train := TownState.can_train_unit(owner_id)
+		for child in train_buttons.get_children():
+			if child is Button:
+				child.disabled = not can_train or not _can_afford_button(child, owner_id)
+	if build_menu.visible:
+		for child in build_buttons.get_children():
+			if child is Button:
+				child.disabled = not _can_afford_button(child, owner_id)
+
+
+func _can_afford_button(button: Button, owner_id: int) -> bool:
+	var cost: Dictionary = button.get_meta("cost", {})
+	return PlayerState.can_afford(owner_id, cost)
+
+
+# "House\n30 wood" — name on the first line, price on the second.
+func _label_with_cost(label: String, cost_text: String) -> String:
+	if cost_text == "":
+		return label
+	return "%s\n%s" % [label, cost_text]
 
 
 func _show_empty_selection() -> void:
@@ -203,6 +218,42 @@ func _show_unit_selection(vitals: Dictionary) -> void:
 	_refresh_unit_vitals(vitals)
 
 
+func _show_group_selection() -> void:
+	selection_panel.visible = true
+	name_row.visible = true
+	health_row.visible = true
+	stats_block.visible = false
+	if _civ_label:
+		_civ_label.visible = false
+	owner_label.text = ""
+	_refresh_group_vitals()
+	for unit in _selected_units:
+		if str(unit.unit_type) == CivilizationCatalog.UNIT_VILLAGER:
+			_refresh_build_menu(unit)
+			break
+
+
+# "5 units", "3 infantry, 2 villagers" and their combined health.
+func _refresh_group_vitals() -> void:
+	var counts := {}
+	var hp := 0.0
+	var max_hp := 0.0
+	for unit in _selected_units:
+		var type_id := str(unit.unit_type)
+		counts[type_id] = int(counts.get(type_id, 0)) + 1
+		hp += unit.health
+		max_hp += unit.max_health
+	var parts: Array[String] = []
+	for type_id in counts:
+		var plural: bool = counts[type_id] > 1 and type_id != CivilizationCatalog.UNIT_INFANTRY
+		parts.append("%d %s%s" % [counts[type_id], type_id, "s" if plural else ""])
+	unit_name_label.text = "%d units" % _selected_units.size()
+	unit_class_label.text = ", ".join(parts)
+	health_bar.max_value = max_hp
+	health_bar.value = hp
+	health_label.text = "%d / %d" % [int(hp), int(max_hp)]
+
+
 func _show_building_selection(vitals: Dictionary) -> void:
 	selection_panel.visible = true
 	name_row.visible = true
@@ -215,7 +266,7 @@ func _show_building_selection(vitals: Dictionary) -> void:
 
 func _refresh_unit_vitals(vitals: Dictionary) -> void:
 	unit_name_label.text = str(vitals.get("name", "Unit"))
-	unit_class_label.text = str(vitals.get("class", ""))
+	unit_class_label.text = _format_unit_class(vitals)
 	if _civ_label:
 		var civ_name := str(vitals.get("civilization", ""))
 		_civ_label.text = civ_name if civ_name != "" else CivilizationCatalog.get_display_name(str(vitals.get("civilization_id", "")))
@@ -228,6 +279,18 @@ func _refresh_unit_vitals(vitals: Dictionary) -> void:
 	armor_label.text = str(int(vitals.get("armor", 0)))
 	pierce_label.text = str(int(vitals.get("pierce_armor", 0)))
 	range_label.text = str(vitals.get("attack_range", 0))
+
+
+# "Civilian — Gathering wood (7/10 wood)" for a working villager, plain class otherwise.
+func _format_unit_class(vitals: Dictionary) -> String:
+	var text := str(vitals.get("class", ""))
+	var task := str(vitals.get("task", ""))
+	if task != "":
+		text = "%s — %s" % [text, task]
+	var carried := int(vitals.get("carry_amount", 0))
+	if carried > 0:
+		text += " (%d/%d %s)" % [carried, int(vitals.get("carry_capacity", carried)), str(vitals.get("carry_type", ""))]
+	return text
 
 
 func _refresh_building_vitals(vitals: Dictionary) -> void:
@@ -258,9 +321,15 @@ func _refresh_build_menu(unit: Node3D) -> void:
 	for def in buildings:
 		var building_id := str(def.get("id", ""))
 		var button := Button.new()
-		button.text = str(def.get("display_name", building_id))
+		var cost: Dictionary = def.get("cost", {})
+		var cost_text := PlayerState.format_cost(cost)
+		if def.has("cost_per_metre"):
+			cost_text = "%s per metre" % PlayerState.format_cost(def.get("cost_per_metre", {}))
+		button.text = _label_with_cost(str(def.get("display_name", building_id)), cost_text)
 		button.tooltip_text = str(def.get("description", ""))
 		button.focus_mode = Control.FOCUS_NONE
+		button.set_meta("cost", cost)
+		button.disabled = not PlayerState.can_afford(MultiPlayerManager.get_local_peer_id(), cost)
 		button.pressed.connect(_on_build_button_pressed.bind(building_id))
 		build_buttons.add_child(button)
 
@@ -287,10 +356,12 @@ func _refresh_train_menu(building: Node3D) -> void:
 		var type_id := str(unit_type)
 		var stats := CivilizationCatalog.get_unit_stats(civ_id, type_id)
 		var label := str(stats.get("unit_display_name", type_id.capitalize()))
+		var cost := CivilizationCatalog.get_unit_cost(civ_id, type_id)
 		var button := Button.new()
-		button.text = label
+		button.text = _label_with_cost(label, PlayerState.format_cost(cost))
 		button.focus_mode = Control.FOCUS_NONE
-		button.disabled = not TownState.can_train_unit(owner_id)
+		button.set_meta("cost", cost)
+		button.disabled = not TownState.can_train_unit(owner_id) or not PlayerState.can_afford(owner_id, cost)
 		button.pressed.connect(_on_train_button_pressed.bind(str(building.name), type_id))
 		train_buttons.add_child(button)
 
@@ -341,6 +412,10 @@ func _refresh_owner_label(unit: Node3D) -> void:
 
 
 func _refresh_building_owner_label(building: Node3D) -> void:
+	if building.is_in_group("resource_nodes"):
+		owner_label.text = "Neutral"
+		owner_label.add_theme_color_override("font_color", Color(0.8, 0.8, 0.75, 1.0))
+		return
 	var owner_id := int(building.owner_id) if "owner_id" in building else 0
 	var local_id := MultiPlayerManager.get_local_peer_id()
 	var display_name := MultiPlayerManager.get_username_for_peer(owner_id)
@@ -353,9 +428,6 @@ func _refresh_building_owner_label(building: Node3D) -> void:
 
 
 func _resolve_owner_id(unit: Node3D) -> int:
-	var owner_id := unit.get_multiplayer_authority()
 	if "owner_id" in unit and int(unit.owner_id) != 0:
-		var exported_owner := int(unit.owner_id)
-		if exported_owner == owner_id or owner_id == 0:
-			owner_id = exported_owner
-	return owner_id
+		return int(unit.owner_id)
+	return unit.get_multiplayer_authority()

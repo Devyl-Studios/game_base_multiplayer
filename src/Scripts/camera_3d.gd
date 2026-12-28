@@ -6,6 +6,8 @@ extends Camera3D
 # - Mouse wheel zooms
 # - Middle-mouse drag rotates yaw (and optionally pitch with Shift)
 # - Screen-edge scroll pans
+# - Left-click selects, left-drag box-selects your units, Shift adds or removes
+# - Right-click orders everything selected
 # - V toggles first-person on your selected unit (WASD moves, mouse free for UI/build)
 
 @export var pan_speed: float = 20.0
@@ -24,6 +26,9 @@ extends Camera3D
 @export var fp_move_lookahead: float = 2.0
 @export var fp_move_command_interval: float = 0.1
 
+# Everything selected. More than one entry only ever means the local player's own units.
+var selected_units: Array[CharacterBody3D] = []
+# The one that builds and that V follows: the first villager, otherwise the first unit.
 var selected_unit: CharacterBody3D = null
 var selected_building: Node = null
 
@@ -38,6 +43,14 @@ var _fp_last_move_target: Vector3 = Vector3.ZERO
 var _rotating: bool = false
 var _last_mouse_pos: Vector2 = Vector2.ZERO
 
+# Left-drag box selection. A drag shorter than the threshold is an ordinary click.
+const SELECTION_BOX_SCRIPT := preload("res://src/UI/selection_box.gd")
+const BOX_DRAG_THRESHOLD := 6.0 # pixels
+const UNIT_CENTER := Vector3(0.0, 0.9, 0.0)
+var _box_pressed: bool = false
+var _box_start: Vector2 = Vector2.ZERO
+var _selection_box: Control = null
+
 # Villager foundation placement (chosen from the HUD build menu).
 var _placing_building_id: String = ""
 var _placement_ghost: MeshInstance3D = null
@@ -50,8 +63,52 @@ var _wall_preview_mat: StandardMaterial3D = null
 
 # Push selection into every PlayerHud in the scene (one HUD per local view).
 func _notify_hud() -> void:
-	get_tree().call_group("player_hud", "set_selected_unit", selected_unit)
-	get_tree().call_group("player_hud", "set_selected_building", selected_building)
+	get_tree().call_group("player_hud", "set_selection", selected_units, selected_building)
+	get_tree().call_group("units", "on_selection_changed", selected_units)
+
+
+# The single place selection changes. Pass units or a building / resource, or neither.
+func _select(units: Array[CharacterBody3D], building: Node = null) -> void:
+	if _fp_mode and (building != null or units.size() != 1 or units[0] != _fp_unit):
+		_exit_first_person()
+	selected_units = units
+	selected_unit = null
+	for unit in units:
+		if selected_unit == null or (str(unit.unit_type) == "villager" and str(selected_unit.unit_type) != "villager"):
+			selected_unit = unit
+	selected_building = building
+	cancel_building_placement()
+	_notify_hud()
+
+
+func _ready() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_selection_box = SELECTION_BOX_SCRIPT.new()
+	layer.add_child(_selection_box)
+
+
+func _notification(what: int) -> void:
+	# The button release never arrives if the window loses focus mid-drag.
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_cancel_box()
+
+
+func _enter_tree() -> void:
+	add_to_group("rts_camera")
+
+
+func on_unit_died(unit: Node3D) -> void:
+	if _fp_unit == unit:
+		_exit_first_person()
+	if unit in selected_units:
+		var remaining := selected_units.duplicate()
+		remaining.erase(unit)
+		if selected_unit == unit:
+			_select(remaining)
+		else: # keep any building placement the living builder has in progress
+			selected_units = remaining
+			_notify_hud()
 
 
 func _is_placing_wall() -> bool:
@@ -64,8 +121,6 @@ func begin_building_placement(building_id: String) -> void:
 		return
 	if not builder.has_method("get_buildable_buildings"):
 		return
-	selected_unit = builder
-	_notify_hud()
 	_placing_building_id = building_id
 	_wall_drawing = false
 	_wall_stroke_points = PackedVector3Array()
@@ -127,7 +182,9 @@ func _update_placement_ghost() -> void:
 		_placement_ghost.visible = false
 		return
 	_placement_ghost.visible = true
-	_placement_ghost.global_position = Vector3(result.position.x, StoneWallMesher.GROUND_Y, result.position.z)
+	_placement_ghost.global_position = SimulationManager.get_building_position(_placing_building_id, result.position)
+	var blocked := SimulationManager.get_placement_problem(_placing_building_id, result.position) != ""
+	_wall_preview_mat.albedo_color = Color(0.95, 0.3, 0.25, 0.5) if blocked else Color(0.4, 0.85, 0.45, 0.45)
 
 
 func _remesh_wall_preview() -> void:
@@ -212,8 +269,9 @@ func _process(delta: float) -> void:
 				_update_placement_ghost()
 		return
 
+	_update_box()
 	_handle_keyboard_pan(delta)
-	if enable_edge_scroll and not _rotating:
+	if enable_edge_scroll and not _rotating and not _selection_box.visible:
 		_handle_edge_scroll(delta)
 	_clamp_height()
 	if _placing_building_id != "":
@@ -338,7 +396,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				else:
 					_handle_foundation_placement(event.position)
 			else:
-				_handle_selection(event.position)
+				_box_pressed = true
+				_box_start = event.position
 
 		# RIGHT CLICK: cancel placement, or move the selected unit
 		if event.button_index == MOUSE_BUTTON_RIGHT:
@@ -349,6 +408,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_handle_movement(event.position)
 
 	if event is InputEventMouseButton and not event.pressed:
+		if event.button_index == MOUSE_BUTTON_LEFT and _box_pressed:
+			_finish_box(event.position)
+			get_viewport().set_input_as_handled()
+			return
 		if event.button_index == MOUSE_BUTTON_LEFT and _wall_drawing:
 			_finish_wall_stroke()
 			get_viewport().set_input_as_handled()
@@ -387,7 +450,9 @@ func _adjust_pitch(delta_rad: float) -> void:
 func _clamp_height() -> void:
 	if _fp_mode:
 		return
-	global_position.y = clampf(global_position.y, min_height, max_height)
+	# Relative to the ground below, so zooming in over a hill never dips under it.
+	var ground := SimulationManager.get_ground_height(global_position.x, global_position.z)
+	global_position.y = clampf(global_position.y, ground + min_height, ground + max_height)
 
 
 func _toggle_first_person() -> void:
@@ -404,10 +469,10 @@ func _toggle_first_person() -> void:
 func _enter_first_person(unit: CharacterBody3D) -> void:
 	_fp_mode = true
 	_fp_unit = unit
-	selected_unit = unit
 	_rts_saved_transform = global_transform
 	_fp_last_move_target = unit.global_position
-	_notify_hud()
+	_cancel_box()
+	_select([unit] as Array[CharacterBody3D])
 	_update_first_person_view()
 
 
@@ -470,40 +535,79 @@ func _handle_first_person_movement() -> void:
 	})
 
 
-func _handle_selection(mouse_pos: Vector2) -> void:
-	var result = _get_raycast_result(mouse_pos)
-	if not result.is_empty():
-		var building := _resolve_building_from_collider(result.collider)
-		if building != null:
-			if _fp_mode:
-				_exit_first_person()
-			selected_building = building
-			selected_unit = null
-			cancel_building_placement()
-			_notify_hud()
-			return
+func _update_box() -> void:
+	if not _box_pressed:
+		return
+	var mouse := get_viewport().get_mouse_position()
+	if _selection_box.visible or mouse.distance_to(_box_start) >= BOX_DRAG_THRESHOLD:
+		_selection_box.show_rect(Rect2(_box_start, mouse - _box_start).abs())
 
-		if result.collider is CharacterBody3D:
-			var unit_hit = result.collider
-			if _fp_mode and unit_hit != _fp_unit:
-				_exit_first_person()
-			selected_unit = unit_hit
-			selected_building = null
-			if MultiPlayerManager.is_local_owner(unit_hit):
-				print("Selected my unit: ", selected_unit.name)
+
+func _cancel_box() -> void:
+	_box_pressed = false
+	if _selection_box != null:
+		_selection_box.visible = false
+
+
+func _finish_box(mouse_pos: Vector2) -> void:
+	_cancel_box()
+	var adding := Input.is_key_pressed(KEY_SHIFT)
+	if _fp_mode or mouse_pos.distance_to(_box_start) < BOX_DRAG_THRESHOLD:
+		_handle_selection(mouse_pos, adding)
+		return
+
+	var units := _own_selection() if adding else ([] as Array[CharacterBody3D])
+	for unit in _own_units_in_rect(Rect2(_box_start, mouse_pos - _box_start).abs()):
+		if unit not in units:
+			units.append(unit)
+	_select(units)
+
+
+func _own_units_in_rect(rect: Rect2) -> Array[CharacterBody3D]:
+	var found: Array[CharacterBody3D] = []
+	for unit in get_tree().get_nodes_in_group("units"):
+		if not MultiPlayerManager.is_local_owner(unit):
+			continue
+		var center: Vector3 = unit.global_position + UNIT_CENTER
+		if not is_position_behind(center) and rect.has_point(unproject_position(center)):
+			found.append(unit)
+	return found
+
+
+# Selected units the local player may command (an inspected enemy is not one).
+func _own_selection() -> Array[CharacterBody3D]:
+	var own: Array[CharacterBody3D] = []
+	for unit in selected_units:
+		if MultiPlayerManager.is_local_owner(unit):
+			own.append(unit)
+	return own
+
+
+func _handle_selection(mouse_pos: Vector2, adding: bool = false) -> void:
+	var nothing: Array[CharacterBody3D] = []
+	var result := _get_raycast_result(mouse_pos)
+	var collider: Object = result.get("collider")
+
+	var unit := collider as CharacterBody3D
+	if unit != null:
+		if adding and MultiPlayerManager.is_local_owner(unit):
+			var units := _own_selection()
+			if unit in units:
+				units.erase(unit)
 			else:
-				print("Inspecting enemy unit: ", selected_unit.name)
-			cancel_building_placement()
-			_notify_hud()
-			return
+				units.append(unit)
+			_select(units)
+		else:
+			_select([unit] as Array[CharacterBody3D])
+		return
+	if adding:
+		return # a missed Shift-click should not throw the group away
 
-	if _fp_mode:
-		_exit_first_person()
-	selected_unit = null
-	selected_building = null
-	print("Deselected")
-	cancel_building_placement()
-	_notify_hud()
+	# Resource nodes share the building panel so remaining stock can be inspected.
+	var building := _resolve_building_from_collider(collider)
+	if building == null:
+		building = _resolve_resource_node_from_collider(collider)
+	_select(nothing, building)
 
 
 func _handle_foundation_placement(mouse_pos: Vector2) -> void:
@@ -514,6 +618,8 @@ func _handle_foundation_placement(mouse_pos: Vector2) -> void:
 	var result = _get_raycast_result(mouse_pos)
 	if result.is_empty():
 		return
+	if SimulationManager.get_placement_problem(_placing_building_id, result.position) != "":
+		return # ghost is red: keep it active so another spot can be picked
 
 	var cmd = {
 		"unit_id": str(builder.name),
@@ -525,29 +631,51 @@ func _handle_foundation_placement(mouse_pos: Vector2) -> void:
 	cancel_building_placement()
 
 
+# Right-click: every selected unit that can do the job does it, the rest walk there.
 func _handle_movement(mouse_pos: Vector2) -> void:
-	var mover := _fp_unit if _fp_mode and _fp_unit != null else selected_unit
-	if mover == null or not MultiPlayerManager.is_local_owner(mover):
+	var movers := _own_selection()
+	if movers.is_empty():
 		return
-	var result = _get_raycast_result(mouse_pos)
+	var result := _get_raycast_result(mouse_pos)
 	if result.is_empty():
 		return
 
-	var building := _resolve_building_from_collider(result.collider)
-	if building != null and _can_villager_build(mover, building):
-		_send_command({
-			"unit_id": str(mover.name),
-			"type": "BUILD",
-			"building_id": str(building.name),
-		})
+	var enemy := result.collider as CharacterBody3D
+	if enemy != null and not MultiPlayerManager.is_local_owner(enemy):
+		_send_group_command(movers, {"type": "ATTACK", "target_id": str(enemy.name)})
 		return
 
-	var cmd = {
-		"unit_id": str(mover.name),
-		"type": "MOVE",
-		"target": result.position
-	}
+	var workers: Array[CharacterBody3D] = []
+	var others: Array[CharacterBody3D] = []
+	var building := _resolve_building_from_collider(result.collider)
+	var resource_node := _resolve_resource_node_from_collider(result.collider)
+	for unit in movers:
+		var can_work := _can_villager_build(unit, building) \
+			or (resource_node != null and str(unit.unit_type) == "villager")
+		(workers if can_work else others).append(unit)
+
+	if resource_node != null:
+		_send_group_command(workers, {"type": "GATHER", "node_id": str(resource_node.name)})
+	else:
+		_send_group_command(workers, {"type": "BUILD", "building_id": str(building.name) if building != null else ""})
+	_send_group_command(others, {"type": "MOVE", "target": result.position})
+
+
+# One command for the whole group, so every peer plans the same formation on one tick.
+func _send_group_command(units: Array[CharacterBody3D], cmd: Dictionary) -> void:
+	if units.is_empty():
+		return
+	cmd["unit_ids"] = units.map(func(unit): return str(unit.name))
 	_send_command(cmd)
+
+
+func _resolve_resource_node_from_collider(collider: Object) -> Node:
+	var node := collider as Node
+	while node != null:
+		if node.is_in_group("resource_nodes"):
+			return node
+		node = node.get_parent()
+	return null
 
 
 func _can_villager_build(unit: Node, building: Node) -> bool:

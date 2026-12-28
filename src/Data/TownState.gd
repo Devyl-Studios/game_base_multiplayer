@@ -16,7 +16,7 @@ func get_population_used(owner_id: int) -> int:
 		return 0
 	var count := 0
 	for unit in SimulationManager.units_container.get_children():
-		if "owner_id" in unit and int(unit.owner_id) == owner_id:
+		if "owner_id" in unit and int(unit.owner_id) == owner_id and not unit.is_dead:
 			count += 1
 	return count
 

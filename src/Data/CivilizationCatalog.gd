@@ -6,6 +6,13 @@ extends Node
 const DEFAULT_CIV_ID := "iron_kingdom"
 const UNIT_VILLAGER := "villager"
 const UNIT_INFANTRY := "infantry"
+const UNIT_RAIDER := "raider" # hostile camp unit, not trainable
+
+# Training price per unit type (shared by all civs for now).
+const UNIT_COSTS := {
+	UNIT_VILLAGER: {"food": 50},
+	UNIT_INFANTRY: {"food": 60, "gold": 20},
+}
 
 # id -> definition dictionary
 const CIVILIZATIONS := {
@@ -107,9 +114,26 @@ func get_unit_stats(civ_id: String, unit_type: String) -> Dictionary:
 	var civ_name := str(civ.get("name", "Kingdom"))
 	var accent: Color = civ.get("accent", Color.WHITE)
 
+	if unit_type == UNIT_RAIDER:
+		return {
+			"unit_display_name": "Raider",
+			"unit_class": "Infantry",
+			"max_health": 45.0,
+			"attack_damage": 6.0,
+			"armor": 0.0,
+			"pierce_armor": 0.0,
+			"attack_range": 0.6,
+			"move_speed": 4.4,
+			"accent": Color(0.8, 0.25, 0.2),
+		}
 	if unit_type == UNIT_INFANTRY:
 		return _infantry_stats(civ_id, civ_name, accent)
 	return _villager_stats(civ_id, civ_name, accent)
+
+
+# civ_id is accepted so civ-specific discounts can slot in later.
+func get_unit_cost(_civ_id: String, unit_type: String) -> Dictionary:
+	return UNIT_COSTS.get(unit_type, {})
 
 
 # Backwards-compatible alias used by older call sites.

@@ -1,0 +1,400 @@
+extends SceneTree
+
+# Headless gameplay checks. Run one case at a time:
+#   godot --headless --path . --fixed-fps 60 -s tests/headless_test.gd -- <case> [map_id]
+# Cases: pathing, combat, wall, corners, slope, economy, group, input. Exit code 1 means a check failed.
+
+var case := "pathing"
+var map_id := "bumpy_hills"
+var frame := 0
+var failures := 0
+var sim: Node
+var state: Node
+var loader: Node
+var notes := {}
+
+
+func _process(_delta: float) -> bool:
+	frame += 1
+	if frame == 3:
+		root.size = Vector2i(1280, 720) # headless windows start at 64x64
+		var args := OS.get_cmdline_user_args()
+		if args.size() > 0: case = args[0]
+		if args.size() > 1: map_id = args[1]
+		sim = root.get_node("SimulationManager")
+		state = root.get_node("PlayerState")
+		root.get_node("MultiPlayerManager").prepare_single_player()
+		root.get_node("MapCatalog").set_selected_map(map_id)
+		change_scene_to_file("res://src/SinglePlayer.tscn")
+	if frame < 60:
+		return false
+	loader = current_scene
+	if sim == null or sim.get("resources_container") == null or not sim.has_method("server_receive_command"):
+		print("FAILED: the match scene did not load, see script errors above")
+		quit(1)
+		return true
+	var done: bool = call("_case_" + case, frame - 60)
+	if done:
+		print("%s/%s: %s" % [case, map_id, "PASS" if failures == 0 else "%d FAILED" % failures])
+		quit(1 if failures > 0 else 0)
+	return false
+
+
+func check(label: String, ok: bool, detail = "") -> void:
+	print("  %s %s %s" % ["ok  " if ok else "FAIL", label, detail])
+	if not ok: failures += 1
+
+
+func unit(id: String) -> Node3D:
+	return sim.units_container.get_node_or_null(id)
+
+
+func send(cmd: Dictionary) -> void:
+	sim.server_receive_command(cmd)
+
+
+func ground(x: float, z: float) -> Vector3:
+	return Vector3(x, sim.get_ground_height(x, z), z)
+
+
+# A villager and a soldier tour the map: hill top, both passes, all corners.
+func _case_pathing(t: int) -> bool:
+	var stops := [Vector2(27, -7), Vector2(9, -40), Vector2(-40, -40), Vector2(40, 20), Vector2(-9, 40), Vector2(-27, 7), Vector2(0, 0)]
+	if t == 0:
+		for i in 3: unit("raider_%d" % i).apply_damage(999.0)
+		notes = {"stop": -1, "next": true, "off": 0.0, "steep": 0.0, "clips": {}, "legs": 0}
+	if t < 30: return false
+	var v := unit("1_villager")
+	for u in [v, unit("1_infantry")]:
+		notes.off = maxf(notes.off, absf(u.global_position.y - sim.get_ground_height(u.global_position.x, u.global_position.z)))
+	notes.clips[v.model.current_clip()] = true
+	if not v.is_moving() and not unit("1_infantry").is_moving() and (notes.next or t > notes.sent + 20):
+		if not notes.next:
+			var p: Vector2 = stops[notes.stop]
+			for u in [v, unit("1_infantry")]:
+				var miss := Vector2(u.global_position.x, u.global_position.z).distance_to(p)
+				check("%s reached %s" % [u.name, p], miss < 1.2, "miss=%.2f y=%.2f after %.1fs" % [miss, u.global_position.y, (t - notes.sent) / 60.0])
+		notes.next = false
+		notes.stop += 1
+		if notes.stop >= stops.size():
+			check("feet stay on the ground", notes.off < 0.35, "worst gap %.2f m" % notes.off)
+			check("run and idle clips played", notes.clips.has("Running_A") and notes.clips.has("Idle"), notes.clips.keys())
+			return true
+		notes.sent = t
+		for id in ["1_villager", "1_infantry"]:
+			send({"type": "MOVE", "unit_id": id, "target": ground(stops[notes.stop].x, stops[notes.stop].y)})
+	if t > 14000:
+		check("tour finished in time", false, "at stop %d" % notes.stop)
+		return true
+	return false
+
+
+# Ordered attack through the pass; raiders fight back; corpses are cleaned up.
+func _case_combat(t: int) -> bool:
+	if t == 0:
+		for i in 3:
+			sim.spawn_local_unit("k%d" % i, 1, "infantry", "iron_kingdom", ground(-4.0 + i * 2.0, 3.0) + Vector3.UP * 0.1)
+		notes = {"clips": {}, "pop": root.get_node("TownState").get_population_used(1)}
+		check("population counts soldiers", notes.pop == 5, notes.pop)
+	if t == 30:
+		for i in 3:
+			send({"type": "ATTACK", "unit_id": "k%d" % i, "target_id": "raider_%d" % i})
+	for id in ["k0", "k1", "k2", "raider_0", "raider_1", "raider_2"]:
+		var u := unit(id)
+		if u != null:
+			notes.clips[u.model.current_clip()] = true
+			if id.begins_with("raider") and u.health < u.max_health: notes["hurt"] = true
+			if id.begins_with("k") and u.health < u.max_health: notes["fought_back"] = true
+	var alive := 0
+	for i in 3:
+		var r := unit("raider_%d" % i)
+		if r != null and not r.is_dead: alive += 1
+	if alive == 0 and not notes.has("won"):
+		notes["won"] = t
+		print("  raiders dead after %.1fs" % (t / 60.0))
+	if (notes.has("won") and t == notes.won + 400) or t > 6000:
+		check("raiders took damage", notes.has("hurt"))
+		check("raiders fought back", notes.has("fought_back"))
+		check("raiders all died", alive == 0, "alive=%d" % alive)
+		check("corpses removed", unit("raider_0") == null and unit("raider_1") == null)
+		for clip in ["Running_A", "1H_Melee_Attack_Slice_Diagonal", "Hit_A", "Death_A"]:
+			check("clip played: " + clip, notes.clips.has(clip))
+		return true
+	return false
+
+
+# Enemies on opposite sides of a long wall: no hits through it, they walk around.
+func _case_wall(t: int) -> bool:
+	if t == 0:
+		for r in 3:
+			if unit("raider_%d" % r) != null: unit("raider_%d" % r).apply_damage(999.0)
+		var wall = sim.WALL_SCENE.instantiate()
+		wall.name = "w"
+		sim.buildings_container.add_child(wall)
+		wall.setup_from_points(StoneWallMesher.normalize_points([Vector3(-6, 0, -5), Vector3(6, 0, -5)]), 1, false, "stone_wall")
+		loader.rebuild_navigation()
+		unit("1_villager").set_movement_target(ground(-8, 8))
+		unit("1_infantry").set_movement_target(ground(8, 8))
+		sim.spawn_local_unit("a", 1, "infantry", "iron_kingdom", ground(0, -4.1) + Vector3.UP * 0.1)
+		sim.spawn_local_unit("b", -1, "villager", "iron_kingdom", ground(0, -5.9) + Vector3.UP * 0.1)
+		notes = {"max_x": 0.0, "min_wall_gap": INF}
+	if t == 20:
+		send({"type": "ATTACK", "unit_id": "a", "target_id": "b"})
+	if t > 20:
+		var a := unit("a")
+		var b := unit("b")
+		notes.max_x = maxf(notes.max_x, absf(a.global_position.x))
+		if absf(a.global_position.x) < 6.0:
+			notes.min_wall_gap = minf(notes.min_wall_gap, absf(a.global_position.z + 5.0))
+		if b != null and b.health < b.max_health and not notes.has("first_hit"):
+			notes["first_hit"] = t
+			notes["went_round"] = notes.max_x > 5.9
+		if (b == null or b.is_dead) or t > 2500:
+			check("no damage through the wall", notes.get("went_round", false), "walked out to x=%.1f" % notes.max_x)
+			check("target reached and killed", b == null or b.is_dead)
+			check("never inside the wall", notes.min_wall_gap > 0.6, "closest %.2f m" % notes.min_wall_gap)
+			return true
+	return false
+
+
+# Units cross back and forth around walls at awkward angles and a building.
+func _case_corners(t: int) -> bool:
+	if t == 0:
+		for r in 3: unit("raider_%d" % r).apply_damage(999.0)
+		var walls := [
+			[Vector3(-4, 0, -10), Vector3(5, 0, -4)],
+			[Vector3(10, 0, 4), Vector3(14, 0, 8), Vector3(10, 0, 12), Vector3(14, 0, 16)],
+			[Vector3(22, 0, -12), Vector3(27, 0, -7), Vector3(34, 0, -8)],
+		]
+		for i in walls.size():
+			var wall = sim.WALL_SCENE.instantiate()
+			wall.name = "w%d" % i
+			sim.buildings_container.add_child(wall)
+			wall.setup_from_points(StoneWallMesher.normalize_points(walls[i]), 1, false, "stone_wall")
+		var hall = sim.BUILDING_SCENE.instantiate()
+		sim.buildings_container.add_child(hall)
+		hall.global_position = ground(-8, 6)
+		hall.setup("town_hall", 1, false)
+		loader.rebuild_navigation()
+		# Each pair of points straddles one obstacle; units go there and back.
+		notes = {"pairs": [
+			[Vector2(2, -9), Vector2(-1, -4)], [Vector2(-3, -12), Vector2(5, -2)],
+			[Vector2(9, 8), Vector2(16, 10)], [Vector2(12, 2), Vector2(12, 18)],
+			[Vector2(24, -5), Vector2(28, -12)], [Vector2(33, -5), Vector2(21, -14)],
+			[Vector2(-8, 0), Vector2(-8, 12)], [Vector2(-13, 6), Vector2(-3, 6)],
+		]}
+		for i in notes.pairs.size():
+			var p: Vector2 = notes.pairs[i][0]
+			sim.spawn_local_unit("t%d" % i, 1, "infantry", "iron_kingdom", ground(p.x, p.y) + Vector3.UP * 0.1)
+	for leg in 4:
+		if t == 30 + leg * 420:
+			for i in notes.pairs.size():
+				var to: Vector2 = notes.pairs[i][1 - leg % 2]
+				send({"type": "MOVE", "unit_id": "t%d" % i, "target": ground(to.x, to.y)})
+		if t == 440 + leg * 420:
+			for i in notes.pairs.size():
+				var u := unit("t%d" % i)
+				var miss := Vector2(u.global_position.x, u.global_position.z).distance_to(notes.pairs[i][1 - leg % 2])
+				check("leg %d unit %d arrived" % [leg, i], miss < 1.0, "miss=%.2f" % miss)
+	return t > 1710
+
+
+# Steep ridge is unwalkable, paths use the pass, buildings refuse steep ground.
+func _case_slope(t: int) -> bool:
+	if t == 0:
+		var path := NavigationServer3D.map_get_path(loader.get_world_3d().navigation_map, ground(-10, -22), ground(-10, -36), true)
+		var used_pass := false
+		for i in range(1, path.size()):
+			var a := path[i - 1]
+			var b := path[i]
+			if (a.z > -29.0) != (b.z > -29.0):
+				var x := lerpf(a.x, b.x, (-29.0 - a.z) / (b.z - a.z))
+				used_pass = x > 4.0 and x < 14.0
+				print("  crosses the ridge at x=%.1f" % x)
+		check("path uses the pass", used_pass)
+		check("house on clearing ok", sim.get_placement_problem("house", ground(5, 5)) == "", sim.get_placement_problem("house", ground(5, 5)))
+		check("house on ridge refused", sim.get_placement_problem("house", ground(-10, -27.5)) != "", sim.get_placement_problem("house", ground(-10, -27.5)))
+		check("house off map refused", sim.get_placement_problem("house", Vector3(47, 0, 0)) != "")
+		var tree = sim.resources_container.get_node("tree_0")
+		check("house on tree refused", sim.get_placement_problem("house", tree.global_position) != "")
+		for node in sim.resources_container.get_children():
+			var p: Vector3 = node.get_approach_position(Vector3.ZERO)
+			var route := NavigationServer3D.map_get_path(loader.get_world_3d().navigation_map, ground(0, 0), p, true)
+			var miss := Vector2(route[-1].x - p.x, route[-1].z - p.z).length()
+			if miss > 0.6: check("%s reachable" % node.name, false, miss)
+		check("all resources checked", true, sim.resources_container.get_child_count())
+	if t == 1:
+		# Crowd: ten units sent to one point must spread out, not stack or jam.
+		for i in 10: sim.spawn_local_unit("c%d" % i, 1, "infantry", "iron_kingdom", ground(-9.0 + i * 2.0, 10.0) + Vector3.UP * 0.1)
+	if t == 30:
+		for i in 10: send({"type": "MOVE", "unit_id": "c%d" % i, "target": ground(20, -20)})
+	if t == 1500:
+		var closest := INF
+		var farthest := 0.0
+		var moving := 0
+		for i in 10:
+			var u := unit("c%d" % i)
+			farthest = maxf(farthest, Vector2(u.global_position.x - 20.0, u.global_position.z + 20.0).length())
+			if u.is_moving(): moving += 1
+			for j in range(i + 1, 10): closest = minf(closest, u.global_position.distance_to(unit("c%d" % j).global_position))
+		check("crowd arrived", farthest < 4.0, "farthest %.1f m" % farthest)
+		check("crowd not stacked", closest > 0.4, "closest pair %.2f m" % closest)
+		check("crowd settled", moving == 0, "%d still moving" % moving)
+		return true
+	return false
+
+
+# Full loop: build town hall, gather each resource, pay for units and a wall.
+func _case_economy(t: int) -> bool:
+	if t == 0:
+		send({"type": "PLACE_FOUNDATION", "unit_id": "1_villager", "building_type": "town_hall", "target": ground(-9, -9) if map_id == "bumpy_hills" else ground(3, -6)})
+	if t == 600:
+		var hall = sim.buildings_container.get_child(0) if sim.buildings_container.get_child_count() > 0 else null
+		check("town hall finished", hall != null and hall.is_complete)
+		if hall == null: return true
+		check("cost paid", state.get_resource(1, "wood") == 100 and state.get_resource(1, "stone") == 100)
+		send({"type": "TRAIN_UNIT", "building_id": str(hall.name), "unit_type": "villager", "owner_id": 1})
+		send({"type": "TRAIN_UNIT", "building_id": str(hall.name), "unit_type": "infantry", "owner_id": 1})
+		send({"type": "GATHER", "unit_id": "1_villager", "node_id": "tree_0"})
+	if t == 630:
+		notes["new"] = unit("1_villager_2")
+		check("units trained", unit("1_villager_2") != null and unit("1_infantry_3") != null)
+		check("trained units outside the hall", sim.buildings_container.get_child(0).get_horizontal_radius() < unit("1_villager_2").global_position.distance_to(sim.buildings_container.get_child(0).global_position))
+		check("training paid", state.get_resource(1, "food") == 90 and state.get_resource(1, "gold") == 80)
+		send({"type": "GATHER", "unit_id": "1_villager_2", "node_id": "berry_bush_0"})
+		sim.resources_container.get_node("tree_0").amount = 4
+		send({"type": "PLACE_WALL", "unit_id": "1_infantry", "points": []})
+	if t == 4500:
+		check("wood delivered", state.get_resource(1, "wood") > 100, state.get_resource(1, "wood"))
+		check("food delivered", state.get_resource(1, "food") > 90, state.get_resource(1, "food"))
+		check("moved on from empty tree", unit("1_villager").is_gathering())
+		return true
+	return false
+
+
+# One group order: formation, matching pace, no slots across a wall, group attack.
+func _case_group(t: int) -> bool:
+	var ids := ["1_infantry", "g0", "g1", "g2", "g3", "g4", "1_villager", "v0"]
+	if t == 0:
+		for i in 5: sim.spawn_local_unit("g%d" % i, 1, "infantry", "iron_kingdom", ground(-4.0 + i * 2.0, 4.0) + Vector3.UP * 0.1)
+		sim.spawn_local_unit("v0", 1, "villager", "iron_kingdom", ground(3, 6) + Vector3.UP * 0.1)
+		var wall = sim.WALL_SCENE.instantiate()
+		sim.buildings_container.add_child(wall)
+		wall.setup_from_points(StoneWallMesher.normalize_points([Vector3(12, 0, 14.5), Vector3(28, 0, 14.5)]), 1, false, "stone_wall")
+		loader.rebuild_navigation()
+	if t == 30:
+		send({"type": "MOVE", "unit_ids": ids + ["1_villager", "no_such_unit"], "target": ground(0, -16)})
+	if t == 60:
+		check("villagers match soldier pace", unit("v0").velocity.length() < 4.7, "%.2f m/s" % Vector2(unit("v0").velocity.x, unit("v0").velocity.z).length())
+	if t == 480:
+		_check_formation(ids, ground(0, -16), 0.9)
+		check("soldiers in front", unit("g2").global_position.z < unit("v0").global_position.z - 0.5)
+		send({"type": "MOVE", "unit_ids": ids, "target": ground(20, 13)})
+	if t == 1300:
+		var wrong_side := 0
+		for id in ids:
+			if unit(id).global_position.z > 14.5: wrong_side += 1
+		check("nobody sent round the wall", wrong_side == 0, wrong_side)
+		_check_formation(ids, ground(20, 13), 0.7)
+		send({"type": "ATTACK", "unit_ids": ids, "target_id": "raider_0"})
+	if t == 1310:
+		check("whole group attacks", ids.all(func(id): return unit(id)._attack_target == unit("raider_0")))
+		send({"type": "GATHER", "unit_ids": ["1_villager", "v0", "g0"], "node_id": "tree_0"})
+	if t == 1320:
+		check("villagers gather, soldier ignores it", unit("v0").is_gathering() and unit("1_villager").is_gathering() and not unit("g0").is_gathering())
+		return true
+	return false
+
+
+func _check_formation(ids: Array, target: Vector3, min_gap: float) -> void:
+	var farthest := 0.0
+	var closest := INF
+	var moving := 0
+	for id in ids:
+		var u := unit(id)
+		farthest = maxf(farthest, Vector2(u.global_position.x - target.x, u.global_position.z - target.z).length())
+		if u.is_moving(): moving += 1
+		for other in ids:
+			if other != id: closest = minf(closest, u.global_position.distance_to(unit(other).global_position))
+	check("group arrived and settled", farthest < 4.0 and moving == 0, "farthest %.1f m, %d moving" % [farthest, moving])
+	check("group keeps its spacing", closest > min_gap, "closest pair %.2f m" % closest)
+
+
+func _mouse(button: int, pressed: bool, at: Vector2, shift := false) -> void:
+	var key := InputEventKey.new()
+	key.keycode = KEY_SHIFT
+	key.pressed = shift
+	Input.parse_input_event(key)
+	var motion := InputEventMouseMotion.new()
+	motion.position = at
+	motion.global_position = at
+	Input.parse_input_event(motion)
+	var event := InputEventMouseButton.new()
+	event.button_index = button
+	event.pressed = pressed
+	event.position = at
+	event.global_position = at
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+# Real mouse and keyboard events through the camera: box, Shift, orders, deaths.
+func _case_input(t: int) -> bool:
+	var cam = loader.get_node("Camera3D")
+	var hud = loader.get_node("PlayerHud")
+	var at := func(id): return cam.unproject_position(unit(id).global_position + Vector3.UP * 0.9)
+	var names := func(): return cam.selected_units.map(func(u): return str(u.name))
+	match t:
+		0:
+			cam.enable_edge_scroll = false
+			sim.spawn_local_unit("s0", 1, "infantry", "iron_kingdom", ground(4, 0) + Vector3.UP * 0.1)
+			sim.spawn_local_unit("far", 1, "infantry", "iron_kingdom", ground(-9, -3) + Vector3.UP * 0.1)
+			sim.spawn_local_unit("enemy", -1, "villager", "iron_kingdom", ground(2.9, -1.5) + Vector3.UP * 0.1)
+		20:
+			notes["from"] = at.call("1_villager") + Vector2(-60, -90)
+			notes["to"] = at.call("s0") + Vector2(60, 60)
+			_mouse(MOUSE_BUTTON_LEFT, true, notes.from)
+		22:
+			check("no change until release", cam.selected_units.is_empty())
+			_mouse(MOUSE_BUTTON_LEFT, false, notes.to)
+		24:
+			check("box picks own units only", names.call().size() == 3 and not "enemy" in names.call() and not "far" in names.call(), names.call())
+			check("panel shows the group", hud.unit_name_label.text == "3 units", hud.unit_class_label.text)
+			check("villager can build from a group", hud.build_menu.visible and cam.selected_unit.name == &"1_villager")
+			_mouse(MOUSE_BUTTON_LEFT, true, at.call("far"), true)
+			_mouse(MOUSE_BUTTON_LEFT, false, at.call("far"), true)
+		26:
+			check("shift-click adds", names.call().size() == 4)
+			_mouse(MOUSE_BUTTON_LEFT, true, at.call("s0"), true)
+			_mouse(MOUSE_BUTTON_LEFT, false, at.call("s0"), true)
+		28:
+			check("shift-click removes", names.call().size() == 3 and not "s0" in names.call())
+			_mouse(MOUSE_BUTTON_LEFT, true, notes.from, true)
+			_mouse(MOUSE_BUTTON_LEFT, false, notes.to, true)
+		30:
+			check("shift-box adds", names.call().size() == 4)
+			_mouse(MOUSE_BUTTON_RIGHT, true, at.call("enemy"))
+			_mouse(MOUSE_BUTTON_RIGHT, false, at.call("enemy"))
+		40:
+			check("right-click enemy: all attack", cam.selected_units.all(func(u): return u._attack_target == unit("enemy")))
+			var spot: Vector2 = cam.unproject_position(ground(0, 5))
+			notes["low"] = spot
+			_mouse(MOUSE_BUTTON_RIGHT, true, spot)
+			_mouse(MOUSE_BUTTON_RIGHT, false, spot)
+		50:
+			check("right-click ground: all move", cam.selected_units.all(func(u): return u.is_moving() and u._attack_target == null))
+			unit("far").apply_damage(999.0)
+		52:
+			check("dead unit leaves the selection", names.call().size() == 3 and not "far" in names.call())
+			var view: Vector2 = root.get_visible_rect().size
+			notes["bare"] = Vector2(view.x * 0.7, view.y - 60.0)
+			_mouse(MOUSE_BUTTON_LEFT, true, notes.bare)
+			_mouse(MOUSE_BUTTON_LEFT, false, notes.bare)
+		54:
+			check("click beside the panel reaches the map", cam.selected_units.is_empty() or cam.selected_building != null)
+			_mouse(MOUSE_BUTTON_LEFT, true, at.call("1_villager"))
+			_mouse(MOUSE_BUTTON_LEFT, false, at.call("1_villager"))
+		56:
+			check("single click still selects one", names.call() == ["1_villager"], names.call())
+			return true
+	return false

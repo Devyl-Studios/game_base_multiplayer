@@ -12,6 +12,8 @@ extends StaticBody3D
 var _definition: Dictionary = {}
 var _collision_half_extents: Vector3 = Vector3.ONE
 const APPROACH_MARGIN := 0.6
+const SKIRT_DEPTH := 2.0 # stone base below the floor, hides the gap on sloping ground
+var _skirt: MeshInstance3D = null
 
 
 func setup(building_id: String, peer_owner: int, as_foundation: bool = true) -> void:
@@ -88,6 +90,20 @@ func get_approach_position(from_world_pos: Vector3, _stand_off: float = 0.0) -> 
 	return global_position + to_builder * (get_horizontal_radius() + APPROACH_MARGIN)
 
 
+# Ground footprint(s) for navigation baking: one world-space rectangle outline.
+func get_nav_obstruction_outlines() -> Array:
+	var center := global_position
+	if collision_shape != null:
+		center += collision_shape.position
+	var half := _collision_half_extents
+	return [PackedVector3Array([
+		Vector3(center.x - half.x, 0.0, center.z - half.z),
+		Vector3(center.x + half.x, 0.0, center.z - half.z),
+		Vector3(center.x + half.x, 0.0, center.z + half.z),
+		Vector3(center.x - half.x, 0.0, center.z + half.z),
+	])]
+
+
 func _apply_visuals() -> void:
 	if mesh_instance == null:
 		mesh_instance = get_node_or_null("MeshInstance3D") as MeshInstance3D
@@ -118,6 +134,23 @@ func _apply_visuals() -> void:
 
 	mesh_instance.material_override = mat
 	_update_collision()
+	_update_skirt()
+
+
+func _update_skirt() -> void:
+	if collision_shape == null:
+		return
+	if _skirt == null:
+		_skirt = MeshInstance3D.new()
+		_skirt.mesh = BoxMesh.new()
+		add_child(_skirt)
+	(_skirt.mesh as BoxMesh).size = Vector3(_collision_half_extents.x * 2.0, SKIRT_DEPTH, _collision_half_extents.z * 2.0)
+	_skirt.position = Vector3(collision_shape.position.x, 0.02 - SKIRT_DEPTH * 0.5, collision_shape.position.z)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.5, 0.47, 0.43)
+	mat.roughness = 1.0
+	_skirt.material_override = mat
+	_skirt.visible = is_complete
 
 
 func _update_collision() -> void:
@@ -129,7 +162,7 @@ func _update_collision() -> void:
 	var aabb := mesh_instance.mesh.get_aabb()
 	var scaled_size := aabb.size * mesh_instance.scale
 	var box := BoxShape3D.new()
-	box.size = scaled_size
+	box.size = scaled_size + Vector3(0.0, SKIRT_DEPTH, 0.0)
 	collision_shape.shape = box
-	collision_shape.position = aabb.get_center() * mesh_instance.scale
+	collision_shape.position = aabb.get_center() * mesh_instance.scale - Vector3(0.0, SKIRT_DEPTH * 0.5, 0.0)
 	_collision_half_extents = scaled_size * 0.5

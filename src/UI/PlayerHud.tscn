@@ -121,13 +121,14 @@ offset_right = -192.0
 offset_bottom = -2.0
 grow_horizontal = 2
 grow_vertical = 0
-mouse_filter = 0
+mouse_filter = 2
 theme_override_constants/separation = 12
 
 [node name="SelectionPanel" type="PanelContainer" parent="BottomBar"]
-custom_minimum_size = Vector2(360, 220)
+custom_minimum_size = Vector2(560, 0)
 layout_mode = 2
-size_flags_horizontal = 3
+size_flags_horizontal = 0
+size_flags_vertical = 8
 theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
 
 [node name="Margin" type="MarginContainer" parent="BottomBar/SelectionPanel"]

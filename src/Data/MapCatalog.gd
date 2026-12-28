@@ -1,13 +1,15 @@
 extends Node
 
 # Discoverable maps for single-player and multiplayer lobby.
-# Default is the original flat CSG arena. Terrain3D maps are optional scenes under src/Maps/.
+# Bumpy Hills (generated low-poly heightfield) is the default; Flat Arena is the original
+# CSG pad. Terrain3D maps are optional scenes under src/Maps/.
 
 const MAP_FLAT_ARENA := "flat_arena"
+const MAP_BUMPY_HILLS := "bumpy_hills"
 
-var selected_map_id: String = MAP_FLAT_ARENA
+var selected_map_id: String = MAP_BUMPY_HILLS
 
-# id -> { id, display_name, kind: "flat"|"terrain3d", scene_path }
+# id -> { id, display_name, kind: "flat"|"heightfield"|"terrain3d", scene_path }
 var _maps: Dictionary = {}
 
 
@@ -19,8 +21,14 @@ func _rebuild_catalog() -> void:
 	_maps.clear()
 	_maps[MAP_FLAT_ARENA] = {
 		"id": MAP_FLAT_ARENA,
-		"display_name": "Flat Arena (default)",
+		"display_name": "Flat Arena",
 		"kind": "flat",
+		"scene_path": "",
+	}
+	_maps[MAP_BUMPY_HILLS] = {
+		"id": MAP_BUMPY_HILLS,
+		"display_name": "Bumpy Hills (default)",
+		"kind": "heightfield",
 		"scene_path": "",
 	}
 

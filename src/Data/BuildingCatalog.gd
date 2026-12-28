@@ -28,6 +28,8 @@ const BUILDINGS := {
 		"scale": Vector3(0.8, 0.8, 0.8),
 		"buildable_by": ["villager"],
 		"trains": ["villager", "infantry"],
+		"cost": {"wood": 100, "stone": 50},
+		"is_dropoff": true,
 	},
 	BUILDING_HOUSE: {
 		"id": BUILDING_HOUSE,
@@ -40,6 +42,7 @@ const BUILDINGS := {
 		"buildable_by": ["villager"],
 		"population_bonus": TownState.POP_PER_HOUSE,
 		"requires_town_hall": true,
+		"cost": {"wood": 30},
 	},
 	BUILDING_STONE_WALL: {
 		"id": BUILDING_STONE_WALL,
@@ -52,6 +55,7 @@ const BUILDINGS := {
 		"sample_spacing": 0.35,
 		"buildable_by": ["villager"],
 		"requires_town_hall": true,
+		"cost_per_metre": {"stone": 2},
 	},
 }
 
@@ -80,6 +84,36 @@ func get_role(building_id: String) -> String:
 
 func is_wall(building_id: String) -> bool:
 	return get_role(building_id) == ROLE_WALL
+
+
+# XZ rectangle the building covers, relative to where it is placed.
+func get_footprint(building_id: String) -> Rect2:
+	var def := get_building(building_id)
+	var mesh := load(str(def.get("mesh_path", ""))) as Mesh if def.has("mesh_path") else null
+	if mesh == null:
+		return Rect2(-0.5, -0.5, 1.0, 1.0)
+	var size: Vector3 = def.get("scale", Vector3.ONE)
+	var aabb := mesh.get_aabb()
+	return Rect2(aabb.position.x * size.x, aabb.position.z * size.z, aabb.size.x * size.x, aabb.size.z * size.z)
+
+
+# Flat price paid when the foundation is placed.
+func get_cost(building_id: String) -> Dictionary:
+	return get_building(building_id).get("cost", {})
+
+
+# Walls are priced by drawn length, rounded up per resource.
+func get_wall_cost(building_id: String, length_metres: float) -> Dictionary:
+	var per_metre: Dictionary = get_building(building_id).get("cost_per_metre", {})
+	var cost := {}
+	for resource_id in per_metre.keys():
+		cost[resource_id] = int(ceil(float(per_metre[resource_id]) * maxf(length_metres, 0.0)))
+	return cost
+
+
+# Villagers deposit carried resources at completed buildings flagged as drop-offs.
+func is_dropoff(building_id: String) -> bool:
+	return bool(get_building(building_id).get("is_dropoff", false))
 
 
 # Whether this player may place this building type right now.

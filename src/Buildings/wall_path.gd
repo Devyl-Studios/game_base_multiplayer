@@ -7,7 +7,8 @@ extends StaticBody3D
 @export var is_complete: bool = false
 
 @onready var mesh_instance: MeshInstance3D = $MeshInstance3D
-@onready var collision_root: Node3D = $CollisionRoot
+
+var _segment_shapes: Array[CollisionShape3D] = []
 
 var points: PackedVector3Array = PackedVector3Array()
 var _definition: Dictionary = {}
@@ -104,11 +105,28 @@ func distance_from_edge(world_pos: Vector3) -> float:
 	return maxf(0.0, d - width * 0.5)
 
 
+# Ground footprints for navigation baking: one quad per path segment (world space).
+func get_nav_obstruction_outlines() -> Array:
+	var outlines: Array = []
+	var half_width := float(_definition.get("wall_width", StoneWallMesher.DEFAULT_WIDTH)) * 0.5
+	for i in range(points.size() - 1):
+		var a := points[i]
+		var b := points[i + 1]
+		var along := Vector3(b.x - a.x, 0.0, b.z - a.z)
+		if along.length_squared() < 0.0001:
+			continue
+		along = along.normalized()
+		var side := Vector3(-along.z, 0.0, along.x) * half_width
+		# Extend each quad by the half width so consecutive segments overlap at bends.
+		var back := a - along * half_width
+		var front := b + along * half_width
+		outlines.append(PackedVector3Array([back - side, front - side, front + side, back + side]))
+	return outlines
+
+
 func _rebuild() -> void:
 	if mesh_instance == null:
 		mesh_instance = get_node_or_null("MeshInstance3D") as MeshInstance3D
-	if collision_root == null:
-		collision_root = get_node_or_null("CollisionRoot") as Node3D
 
 	var width := float(_definition.get("wall_width", StoneWallMesher.DEFAULT_WIDTH))
 	var height := float(_definition.get("wall_height", StoneWallMesher.DEFAULT_HEIGHT))
@@ -137,7 +155,6 @@ func _rebuild() -> void:
 		if mesh_instance != null and mesh != null:
 			_shift_mesh_to_local(mesh, origin)
 		_rebuild_colliders(built.get("colliders", []), origin)
-		_centroid.y = GROUND_Y + height * 0.5
 
 	_apply_material()
 
@@ -154,12 +171,12 @@ func _shift_mesh_to_local(mesh: ArrayMesh, origin: Vector3) -> void:
 
 
 func _rebuild_colliders(colliders: Array, origin: Vector3) -> void:
-	if collision_root == null:
-		return
-	for child in collision_root.get_children():
-		child.queue_free()
+	for shape_node in _segment_shapes:
+		shape_node.queue_free()
+	_segment_shapes.clear()
 
 	# Overlapping boxes along the path — solid blocker for CharacterBody3D units.
+	# They must be direct children: a physics body ignores shapes nested any deeper.
 	for entry in colliders:
 		var shape_node := CollisionShape3D.new()
 		var box := BoxShape3D.new()
@@ -168,7 +185,8 @@ func _rebuild_colliders(colliders: Array, origin: Vector3) -> void:
 		var world_pos: Vector3 = entry.get("position", origin)
 		shape_node.position = world_pos - origin
 		shape_node.rotation = Vector3(0.0, float(entry.get("yaw", 0.0)), 0.0)
-		collision_root.add_child(shape_node)
+		add_child(shape_node)
+		_segment_shapes.append(shape_node)
 
 
 func _apply_material() -> void:
