@@ -745,7 +745,7 @@ func refresh_stats() -> void:
 
 func _load_stats() -> void:
 	var stats := CivilizationCatalog.get_unit_stats(civilization_id, unit_type)
-	for stat in ["unit_display_name", "max_health", "attack_damage", "armor", "pierce_armor", "move_speed"]:
+	for stat in ["unit_display_name", "max_health", "attack_damage", "armor", "pierce_armor", "move_speed", "attack_range", "attack_interval"]:
 		stats[stat] = TechState.modify(owner_id, unit_type, stat, stats[stat])
 	building_damage = TechState.modify(owner_id, unit_type, "building_damage", 0.0)
 	carry_capacity = int(TechState.modify(owner_id, unit_type, "carry_capacity", float(CARRY_CAPACITY)))
