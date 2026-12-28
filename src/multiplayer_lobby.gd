@@ -16,9 +16,11 @@ extends Control
 @onready var join_selected_button: Button = $HBox/VBoxContainer/JoinSelectedButton
 @onready var player_list: VBoxContainer = $HBox/VBoxContainer/PlayerList
 @onready var start_button: Button = $HBox/VBoxContainer/StartButton
+@onready var continue_button: Button = $HBox/VBoxContainer/ContinueButton
 @onready var status_label: Label = $HBox/VBoxContainer/StatusLabel
 @onready var back_button: Button = $HBox/VBoxContainer/BackButton
 
+const SAVES_MENU := preload("res://src/UI/saves_menu.gd")
 const MENU_SCENE := "res://src/Menu1_Main.tscn"
 
 # Cached copy of the last LAN browse results (index matches GamesList rows).
@@ -36,6 +38,7 @@ func _ready() -> void:
 	join_button.focus_mode = Control.FOCUS_NONE
 	join_selected_button.focus_mode = Control.FOCUS_NONE
 	start_button.focus_mode = Control.FOCUS_NONE
+	continue_button.focus_mode = Control.FOCUS_NONE
 	back_button.focus_mode = Control.FOCUS_NONE
 
 	_populate_civilization_options()
@@ -58,6 +61,7 @@ func _ready() -> void:
 	join_selected_button.pressed.connect(_on_join_selected_pressed)
 	games_list.item_activated.connect(_on_game_activated)
 	start_button.pressed.connect(_on_start_pressed)
+	continue_button.pressed.connect(_on_continue_pressed)
 	back_button.pressed.connect(_on_back_pressed)
 
 	MultiPlayerManager.lobby_roster_updated.connect(_on_roster_updated)
@@ -236,6 +240,24 @@ func _on_start_pressed() -> void:
 	MultiPlayerManager.start_multiplayer_game()
 
 
+# Picks the saved match that Start will continue; pressed again, goes back to a new match.
+func _on_continue_pressed() -> void:
+	if not SaveGames.pending.is_empty():
+		SaveGames.clear_pending()
+		_on_map_selected(map_option.selected)
+		MultiPlayerManager.announce("Starting a new match")
+		return
+	var menu := SAVES_MENU.new(false, true)
+	menu.picked.connect(func(path):
+		var problem: String = SaveGames.choose_for_lobby(path)
+		if problem != "":
+			menu.show_problem(problem)
+			return
+		menu.close()
+		MultiPlayerManager.announce("Continuing the saved match \"%s\". Civilizations stay as they were." % SaveGames.pending_name))
+	add_child(menu)
+
+
 func _on_back_pressed() -> void:
 	MultiPlayerManager.leave_lobby()
 	get_tree().change_scene_to_file(MENU_SCENE)
@@ -295,8 +317,12 @@ func _update_connection_ui() -> void:
 
 	# Only the host sees Start once fully connected; host also picks the map.
 	var hosting := MultiPlayerManager.is_hosting()
+	var continuing := not SaveGames.pending.is_empty()
 	start_button.visible = hosting
-	map_option.disabled = MultiPlayerManager.is_in_lobby() and not hosting
+	start_button.text = "Continue Saved Match" if continuing else "Start Game"
+	continue_button.visible = hosting
+	continue_button.text = "Start a New Match Instead" if continuing else "Continue a Saved Match..."
+	map_option.disabled = MultiPlayerManager.is_in_lobby() and not hosting or continuing
 
 
 func _apply_connection_settings() -> void:
