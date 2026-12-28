@@ -98,6 +98,13 @@ func _enter_tree() -> void:
 	add_to_group("rts_camera")
 
 
+# The scene places the camera to look at the middle of the map; keep that view, but over
+# our own starting army.
+func move_to_start(start: Vector3) -> void:
+	global_position += Vector3(start.x, 0.0, start.z)
+	_clamp_height()
+
+
 func on_unit_died(unit: Node3D) -> void:
 	if _fp_unit == unit:
 		_exit_first_person()

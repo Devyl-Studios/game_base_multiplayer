@@ -97,8 +97,15 @@ func start_if_everyone_loaded() -> void:
 # Same units in the same order on every peer, then tick 0.
 @rpc("authority", "call_local", "reliable")
 func begin_match(starting_units: Array) -> void:
+	var own_start := Vector3.ZERO
+	var own_count := 0
 	for data in starting_units:
 		spawn_local_unit(data["unit_id"], data["peer_id"], data["unit_type"], data["civ_id"], data["position"])
+		if data["peer_id"] == MultiPlayerManager.get_local_peer_id():
+			own_start += data["position"]
+			own_count += 1
+	if own_count > 0:
+		get_tree().call_group("rts_camera", "move_to_start", own_start / own_count)
 	_waiting_for_start = false
 
 

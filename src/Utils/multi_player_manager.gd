@@ -3,6 +3,7 @@ extends Node
 const PORT = 9000
 const DISCOVERY_PORT = 9001
 const MAX_PLAYERS = 2
+const START_UNIT_SPACING := 1.8
 const MAIN_SCENE := "res://src/Main.tscn"
 const DISCOVERY_KEY := "DS_STRAT"
 const DISCOVERY_INTERVAL := 1.0
@@ -416,20 +417,24 @@ func _is_in_game() -> bool:
 	return scene != null and scene.scene_file_path == MAIN_SCENE
 
 
-# Host only: starting armies of the joined players (the host's own is part of the scene).
+# Host only: every player's starting army, each on their own side of the map.
 func build_starting_units() -> Array:
 	var spawns: Array = []
-	for peer_id in multiplayer.get_peers():
-		var origin := Vector3(randf_range(-3, 3), 2.0, randf_range(-3, 3))
+	var peers := [1]
+	peers.append_array(multiplayer.get_peers())
+	for slot in peers.size():
+		var peer_id: int = peers[slot]
+		var origin: Vector3 = SimulationManager.match_map.get_start_position(slot)
 		var civ_id := get_civilization_for_peer(peer_id)
 		var starting: Array = CivilizationCatalog.get_starting_units(civ_id)
 		for i in starting.size():
 			var unit_type := str(starting[i])
+			var x := origin.x + (i - (starting.size() - 1) * 0.5) * START_UNIT_SPACING
 			spawns.append({
 				"peer_id": peer_id,
 				"unit_type": unit_type,
 				"unit_id": "%d_%s" % [peer_id, unit_type],
-				"position": origin + Vector3(float(i) * 1.8, 0.0, 0.0),
+				"position": Vector3(x, SimulationManager.get_ground_height(x, origin.z) + 0.5, origin.z),
 				"civ_id": civ_id,
 			})
 	return spawns

@@ -34,7 +34,6 @@ func _physics_process(_delta: float) -> bool:
 		net = root.get_node("MultiPlayerManager")
 		state = root.get_node("PlayerState")
 		root.get_node("MapCatalog").set_selected_map("bumpy_hills")
-		seed(port) # repeatable starting positions per port
 		if role == "host": net.host_game(port)
 	if frame == 90 and role == "join": net.join_game("127.0.0.1", port)
 	if frame < 200: return false
@@ -72,28 +71,36 @@ func _script(tick: int) -> void:
 	if tick >= 300 and tick % 300 == 0: _report(tick)
 	if role == "host":
 		match tick:
-			700: _send({"type": "MOVE", "unit_ids": ["1_infantry", "1_villager", "%d_villager" % joined_id], "target": Vector3(-20, 0, 15)})
+			100:
+				var view := cam.unproject_position(_unit("1_villager").global_position)
+				_check("camera starts over our own army", root.get_visible_rect().grow(-150).has_point(view), view)
+			700: _send({"type": "MOVE", "unit_ids": ["1_infantry", "1_villager", "%d_villager" % joined_id], "target": Vector3(20, 0, 15)})
 			720:
 				var theirs := _unit("%d_villager" % joined_id) # may have fallen in the opening fight
-				_check("host cannot move the other player's unit", theirs == null or not theirs.is_moving() or theirs._destination.x > -15.0)
+				_check("host cannot move the other player's unit", theirs == null or not theirs.is_moving() or theirs._destination.x < 15.0)
 		return
 
 	var me := str(joined_id)
 	match tick:
+		100:
+			var gap := _unit("1_villager").global_position.distance_to(_unit(me + "_villager").global_position)
+			var view := cam.unproject_position(_unit(me + "_villager").global_position)
+			_check("armies start apart and unhurt", gap > 25.0 and _unit("1_infantry").health == _unit("1_infantry").max_health, "%.1f m" % gap)
+			_check("camera starts over our own army", root.get_visible_rect().grow(-150).has_point(view), view)
 		120: # box select everything on screen: only our two units may be picked
 			_mouse(MOUSE_BUTTON_LEFT, true, Vector2(20, 70))
 		125:
 			_mouse(MOUSE_BUTTON_LEFT, false, root.get_visible_rect().size - Vector2(200, 20))
 		130:
 			_check("box selects only own units", cam.selected_units.size() == 2 and cam.selected_units.all(func(u): return u.owner_id == joined_id), cam.selected_units.size())
-			_click(MOUSE_BUTTON_RIGHT, Vector3(8, 0.5, -8))
+			_click(MOUSE_BUTTON_RIGHT, Vector3(6, 0.5, 13))
 		150:
 			_check("group order moves both", _unit(me + "_villager").is_moving() and _unit(me + "_infantry").is_moving())
 			_send({"type": "MOVE", "unit_id": "1_villager", "target": Vector3(20, 0, 20)})
 		170:
 			_check("cannot command the host's unit", not _unit("1_villager").is_moving())
 		320:
-			_send({"type": "PLACE_FOUNDATION", "unit_id": me + "_villager", "building_type": "town_hall", "target": Vector3(12, 0, -12)})
+			_send({"type": "PLACE_FOUNDATION", "unit_id": me + "_villager", "building_type": "town_hall", "target": Vector3(-9, 0, 12)})
 		640:
 			var hall = sim.buildings_container.get_child(0) if sim.buildings_container.get_child_count() > 0 else null
 			_check("town hall built", hall != null and hall.is_complete)
@@ -105,7 +112,7 @@ func _script(tick: int) -> void:
 			for unit in _own():
 				_check("%s has its model and owner" % unit.unit_type, unit.model.get_child_count() > 0 and unit.owner_id == joined_id)
 			var ids := _own().filter(func(u): return u.unit_type == "villager").map(func(u): return str(u.name))
-			_send({"type": "GATHER", "unit_ids": ids, "node_id": "berry_bush_0"})
+			_send({"type": "GATHER", "unit_ids": ids, "node_id": "berry_bush_1"})
 		1000:
 			var ids := _own().filter(func(u): return u.unit_type == "infantry").map(func(u): return str(u.name))
 			_check("two soldiers", ids.size() == 2)

@@ -31,6 +31,9 @@ const RESOURCE_SURFACE_Y := 0.5
 # capped so big terrain maps still start with resources within walking distance.
 const RESOURCE_SPREAD_CAP := 28.0
 const RESOURCE_SPREAD_FILL := 0.8
+# Players start on the z axis, north and south, this far out in the same normalised space.
+# The resource layout is point-symmetric, so both sides are equally far from everything.
+const START_DISTANCE := 0.72
 # Half of the layout; every entry is mirrored through the origin for the other side.
 const RESOURCE_LAYOUT := {
 	"tree": [
@@ -46,6 +49,7 @@ const RESOURCE_LAYOUT := {
 # Playable nav rectangle for the loaded map; rebuild_navigation() re-bakes from it.
 var _nav_half := FLAT_HALF
 var _nav_y := FLAT_NAV_Y
+var _resource_spread := Vector2.ZERO # normalised map space -> metres
 var _heightfield: Node3D = null
 var _terrain3d: Node3D = null
 
@@ -98,6 +102,8 @@ func _spawn_resource_nodes(map_half: Vector2) -> void:
 	var spread := Vector2(
 		minf(map_half.x, RESOURCE_SPREAD_CAP),
 		minf(map_half.y, RESOURCE_SPREAD_CAP)) * RESOURCE_SPREAD_FILL
+
+	_resource_spread = spread
 
 	for kind_id in RESOURCE_LAYOUT.keys():
 		var serial := 0
@@ -239,6 +245,12 @@ func get_ground_height(x: float, z: float) -> float:
 	if _terrain3d != null and is_instance_valid(_terrain3d):
 		return _terrain3d.get_surface_height(Vector3(x, 0.0, z))
 	return RESOURCE_SURFACE_Y
+
+
+# Where a player's army starts in a multiplayer match: slot 0 north, slot 1 south.
+func get_start_position(slot: int) -> Vector3:
+	var z := START_DISTANCE * _resource_spread.y * (-1.0 if slot % 2 == 0 else 1.0)
+	return Vector3(0.0, get_ground_height(0.0, z), z)
 
 
 func get_playable_half() -> Vector2:

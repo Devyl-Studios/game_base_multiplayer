@@ -2,7 +2,7 @@ extends SceneTree
 
 # Headless gameplay checks. Run one case at a time:
 #   godot --headless --path . --fixed-fps 60 -s tests/headless_test.gd -- <case> [map_id]
-# Cases: pathing, combat, wall, corners, slope, economy, group, input. Exit code 1 means a check failed.
+# Cases: pathing, combat, wall, corners, slope, economy, group, input, starts. Exit code 1 means a check failed.
 
 var case := "pathing"
 var map_id := "bumpy_hills"
@@ -55,6 +55,30 @@ func send(cmd: Dictionary) -> void:
 
 func ground(x: float, z: float) -> Vector3:
 	return Vector3(x, sim.get_ground_height(x, z), z)
+
+
+# Multiplayer starting spots: far apart, on open ground, equally close to resources.
+func _case_starts(_t: int) -> bool:
+	var starts := [loader.get_start_position(0), loader.get_start_position(1)]
+	var nav: RID = loader.get_world_3d().navigation_map
+	var apart: float = starts[0].distance_to(starts[1])
+	check("starts are outside aggro range", apart > 14.0, "%.1f m" % apart)
+	var route := NavigationServer3D.map_get_path(nav, starts[0], starts[1], true)
+	check("a path joins them", Vector2(route[-1].x - starts[1].x, route[-1].z - starts[1].z).length() < 0.5)
+	for kind in ["wood", "food", "gold", "stone"]:
+		var nearest := [INF, INF]
+		for node in sim.resources_container.get_children():
+			if node.resource_type != kind: continue
+			for i in 2:
+				nearest[i] = minf(nearest[i], Vector2(node.global_position.x - starts[i].x, node.global_position.z - starts[i].z).length())
+		check("%s equally close" % kind, absf(nearest[0] - nearest[1]) < 0.1, "%.1f / %.1f m" % nearest)
+	for i in 2:
+		var room := 0
+		for x in range(-8, 9, 2):
+			for z in range(-8, 9, 2):
+				if sim.get_placement_problem("town_hall", ground(starts[i].x + x, starts[i].z + z)) == "": room += 1
+		check("start %d has room for a town hall" % i, room > 5, "%d spots" % room)
+	return true
 
 
 # A villager and a soldier tour the map: hill top, both passes, all corners.

@@ -6,9 +6,14 @@ const UNIT_SCENE := preload("res://src/Units/Unit.tscn")
 # Called when the node enters the scene tree for the first time.
 func _ready() -> void:
 	SimulationManager.register_units_container(self)
-	# Peer 1's starting army is part of the scene graph on every machine
-	# (same pattern as the old single pre-placed Unit).
-	_setup_host_starting_army()
+	if MultiPlayerManager.is_network_active():
+		# Every army, the host's included, arrives with SimulationManager.begin_match.
+		var placeholder := get_node_or_null("Unit")
+		if placeholder != null:
+			remove_child(placeholder)
+			placeholder.queue_free()
+	else:
+		_setup_host_starting_army()
 	if get_tree().current_scene and get_tree().current_scene.scene_file_path == MultiPlayerManager.MAIN_SCENE:
 		MultiPlayerManager.on_main_scene_ready()
 
