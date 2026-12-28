@@ -10,6 +10,8 @@ extends SceneTree
 # A third argument picks another scenario:
 #   leave   the host quits in the middle of the match
 #   save    plays the first part, then both sides save it as "net" and stop
+#   repair  the joiner's match is tampered with, twice; it has to be put right by itself
+#   swap    a short match with another netcode, tests/snapshot_netcode.gd
 #   load    the host continues the match "net"; also works with the file the joiner saved
 
 const DEFAULT_PORT := 9107 # override with a second argument to run several matches at once
@@ -23,6 +25,7 @@ var frame := 0
 var driving := false
 var failed := false
 var mode := ""
+var notes := {}
 var loaded := {} # what the saved match looked like
 var leave_early := false # host quits mid-match: the joiner must win and keep control
 var result := []
@@ -48,6 +51,7 @@ func _physics_process(_delta: float) -> bool:
 		sim = root.get_node("SimulationManager")
 		net = root.get_node("MultiPlayerManager")
 		state = root.get_node("PlayerState")
+		if mode == "swap": sim.use_netcode(load("res://tests/snapshot_netcode.gd"))
 		root.get_node("MapCatalog").set_selected_map("bumpy_hills")
 		if role == "host": net.host_game(port)
 		else: _use_other_models()
@@ -80,6 +84,9 @@ func _physics_process(_delta: float) -> bool:
 		return false
 	cam = current_scene.get_node("Camera3D")
 	cam.enable_edge_scroll = false
+	if mode == "swap":
+		_drive_swap()
+		return false
 	if not driving:
 		driving = true
 		sim.tick_finished.connect(_script)
@@ -90,9 +97,72 @@ func _physics_process(_delta: float) -> bool:
 	if mode == "save": last_tick = SAVE_TICK + 10
 	if mode == "load": last_tick = SAVE_TICK + PLAY_ON
 	if sim.current_tick > last_tick:
+		var expected: int = 2 if mode == "repair" and role == "join" else 0
+		_check("matches put right: %d" % expected, sim._online.repairs == expected, sim._online.repairs)
 		print("%s: %s" % [role, "FAILED" if failed else "PASS"])
 		finished_frame = frame
 	return false
+
+
+# Things no two machines should ever disagree on, all at once.
+func _tamper(tick: int) -> void:
+	if tick == 1230:
+		var mine := _own_units(joined_id)
+		cam._select([mine[0]] as Array[CharacterBody3D])
+		notes = {"selected": mine[0], "count": sim.units_container.get_children().filter(func(u): return not u.is_dead).size(), "food": state.get_resource(joined_id, "food"),
+			"halls": _halls(), "extra": sim.buildings_container.get_children().map(func(b): return str(b.name)),
+			"nodes": sim.resources_container.get_children().map(func(n): return str(n.name))}
+		mine[0].global_position += Vector3(3, 0, 2)
+		mine[1].apply_damage(9999.0)
+		state.add_resource(joined_id, "food", 5000)
+		sim.spawn_local_unit("ghost", joined_id, "infantry", "iron_kingdom", Vector3(0, 0, 0))
+		sim.buildings_container.get_node("extra_1_18").apply_damage(9999.0)
+		sim.spawn_building("ghost_house", "house", 1, Vector3(20, 0, 8), false)
+		sim.resources_container.get_node("tree_4").take(1000)
+		sim.resources_container.get_node("tree_7").take(50)
+		root.get_node("TechState").complete(joined_id, "castle_age")
+	if tick == 1360:
+		_check("put right", sim._online.repairs == 1, sim._online.repairs)
+		_check("units", sim.units_container.get_children().filter(func(u): return not u.is_dead).size() == notes.count and not sim.units_container.get_children().any(func(u): return u.name == "ghost" and not u.is_dead))
+		_check("the selection survives", is_instance_valid(notes.selected) and notes.selected in cam.selected_units)
+		_check("stock and upgrades", state.get_resource(joined_id, "food") < notes.food + 1000 and not root.get_node("TechState").has_tech(joined_id, "castle_age"))
+		_check("buildings", sim.buildings_container.get_children().map(func(b): return str(b.name)) == notes.extra)
+		_check("trees, in the old order", sim.resources_container.get_children().map(func(n): return str(n.name)) == notes.nodes and sim.resources_container.get_node("tree_4").amount == 100 and not sim.resources_container.get_node("tree_7")._is_felled)
+	if tick == 1562: # a victory that never happened
+		for unit in sim.units_container.get_children():
+			if unit.owner_id == 1 and not unit.is_dead: unit.apply_damage(9999.0)
+		for building in sim.buildings_container.get_children():
+			if building.owner_id == 1: building.apply_damage(9999.0)
+	if tick > 1590 and tick < 1620 and current_scene.has_node("PlayerHud/MatchResult"): notes.fooled = true
+	if tick == 1700:
+		_check("a false victory is taken back", notes.has("fooled") and not sim.match_over and not current_scene.has_node("PlayerHud/MatchResult"), notes.has("fooled"))
+		_check("the host's army is back", _own_units(1).size() > 1 and _halls() == notes.halls)
+
+
+func _halls() -> int:
+	return sim.buildings_container.get_children().filter(func(b): return b.building_type == "town_hall").size()
+
+
+# The same game rules under a netcode in which only the host simulates.
+func _drive_swap() -> void:
+	var tick: int = sim.current_tick
+	if tick == notes.get("tick", -1): return
+	notes.tick = tick
+	var me := 1 if role == "host" else joined_id
+	if tick >= 60 and not notes.has("ordered"):
+		notes.ordered = true
+		sim.tick_finished.connect(func(_t): notes.simulated = true)
+		notes.start = _own_units(me)[0].global_position
+		_send({"type": "PLACE_FOUNDATION", "unit_id": "%d_villager" % me, "building_type": "town_hall", "target": Vector3(-9, 0, 12 if role == "join" else -12)})
+		_send({"type": "MOVE", "unit_ids": ["%d_infantry" % me], "target": Vector3(8, 0, 10 if role == "join" else -10)})
+	if tick >= 480 and not notes.has("done") and tick % 6 == 0:
+		notes.done = true
+		_check("only the host simulates", notes.get("simulated", false) == (role == "host"))
+		_check("both town halls stand on both machines", _halls() == 2 and sim.buildings_container.get_children().all(func(b): return b.is_complete), _halls())
+		_check("own soldier went where it was sent", _unit("%d_infantry" % me).global_position.distance_to(notes.start) > 5.0)
+		_report(tick)
+		print("%s: %s" % [role, "FAILED" if failed else "PASS"])
+		finished_frame = frame
 
 
 # Both sides continue a saved match: who owns what, orders, and staying in step.
@@ -134,6 +204,7 @@ func _script(tick: int) -> void:
 	if mode == "load":
 		_script_loaded(tick)
 		return
+	if mode == "repair" and role == "join": _tamper(tick)
 	if mode == "save" and tick == SAVE_TICK:
 		var problem: String = root.get_node("SaveGames").save("net")
 		_check("both sides can save", problem == "", problem)
@@ -146,7 +217,7 @@ func _script(tick: int) -> void:
 			_check("wins when the host leaves", result[1] == joined_match_id and result[2] == true, result)
 			var mine := _unit("%d_villager" % joined_match_id)
 			_check("own units still ours", net.is_local_owner(mine))
-			sim.server_receive_command({"type": "MOVE", "unit_ids": [str(mine.name)], "target": Vector3(5, 0, 10)})
+			sim.submit_order({"type": "MOVE", "unit_ids": [str(mine.name)], "target": Vector3(5, 0, 10)})
 			last_check = tick + 30
 			result = [1000000, result[1], result[2]]
 		if role == "join" and tick == last_check:
@@ -279,7 +350,7 @@ func _own() -> Array:
 
 
 func _send(cmd: Dictionary) -> void:
-	sim.server_receive_command.rpc(cmd)
+	sim.submit_order(cmd)
 
 
 func _check(label: String, ok: bool, detail = "") -> void:
