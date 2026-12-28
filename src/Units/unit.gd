@@ -25,6 +25,8 @@ const UNIT_TYPE_INFANTRY := "infantry"
 @export var pierce_armor: float = 0.0
 @export var attack_range: float = 0.0
 @export var move_speed: float = DEFAULT_MOVE_SPEED
+var building_damage := 0.0 # extra attack against buildings
+var carry_capacity := CARRY_CAPACITY
 @export var unit_class: String = "Civilian"
 
 @onready var model: Node3D = $visuals
@@ -58,6 +60,8 @@ const MAX_REACH_HEIGHT := 1.6
 const ATTACK_INTERVAL := 1.3
 const ATTACK_SWING := 0.9
 const ATTACK_IMPACT := 0.4
+# Reach from the footprint edge of a building; units cannot path closer than about 1 m.
+const STRUCTURE_REACH := 1.5
 const CHASE_REPATH_SEC := 0.4
 const AGGRO_RADIUS := 8.0
 const AGGRO_SCAN_SEC := 0.25
@@ -259,7 +263,7 @@ func _get_unit_owner_peer() -> int:
 
 
 func _is_owned_incomplete_foundation(building: Node) -> bool:
-	if building == null or not is_instance_valid(building):
+	if building == null or not is_instance_valid(building) or building.is_dead:
 		return false
 	if not ("is_complete" in building) or bool(building.is_complete):
 		return false
@@ -320,7 +324,7 @@ func assign_gather_task(node: Node3D) -> void:
 		_carry_amount = 0
 	_carry_type = _gather_resource
 
-	if _carry_amount >= CARRY_CAPACITY:
+	if _carry_amount >= carry_capacity:
 		_begin_return_to_dropoff()
 	else:
 		_walk_to_gather_node()
@@ -374,7 +378,7 @@ func _retarget_or_finish() -> void:
 	if replacement != null:
 		_gather_node = replacement
 		_gather_progress = 0.0
-		if _carry_amount >= CARRY_CAPACITY:
+		if _carry_amount >= carry_capacity:
 			_begin_return_to_dropoff()
 		else:
 			_walk_to_gather_node()
@@ -407,18 +411,19 @@ func _update_gather(tick_delta: float) -> void:
 			if not _is_harvestable(_gather_node):
 				_retarget_or_finish()
 				return
-			_gather_progress += float(GATHER_RATE_PER_SEC.get(_gather_resource, 0.5)) * tick_delta
+			var rate: float = TechState.modify(owner_id, "gather", _gather_resource, float(GATHER_RATE_PER_SEC.get(_gather_resource, 0.5)))
+			_gather_progress += rate * tick_delta
 			var whole := int(_gather_progress)
 			if whole > 0:
 				_gather_progress -= float(whole)
-				var room := CARRY_CAPACITY - _carry_amount
+				var room := carry_capacity - _carry_amount
 				_carry_amount += int(_gather_node.take(mini(whole, room)))
 				_carry_type = _gather_resource
-			if _carry_amount >= CARRY_CAPACITY:
+			if _carry_amount >= carry_capacity:
 				_begin_return_to_dropoff()
 
 		GatherState.TO_DROPOFF:
-			if _dropoff_target == null or not is_instance_valid(_dropoff_target):
+			if _dropoff_target == null or not is_instance_valid(_dropoff_target) or _dropoff_target.is_dead:
 				_begin_return_to_dropoff()
 				return
 			if not _has_arrived(_distance_to_building_edge(_dropoff_target, global_position), DEPOSIT_TOUCH_DISTANCE):
@@ -448,7 +453,7 @@ func _has_arrived(edge_distance: float, touch_distance: float) -> bool:
 
 func _get_task_label() -> String:
 	if _is_valid_enemy(_attack_target):
-		return "Attacking %s" % _attack_target.unit_display_name
+		return "Attacking %s" % _attack_target.get_vitals()["name"]
 	match _gather_state:
 		GatherState.TO_NODE:
 			return "Going to gather %s" % _gather_resource
@@ -499,7 +504,8 @@ func _update_combat(tick_delta: float) -> void:
 		if not _swing_landed and _swing_time >= ATTACK_IMPACT:
 			_swing_landed = true
 			if _is_valid_enemy(_attack_target) and _can_hit(_attack_target, REACH_GRACE):
-				_attack_target.take_hit(attack_damage, self)
+				var bonus := building_damage if _attack_target is StaticBody3D else 0.0
+				_attack_target.take_hit(attack_damage + bonus, self)
 		if _swing_time >= ATTACK_INTERVAL:
 			_swing_time = -1.0
 
@@ -515,7 +521,7 @@ func _update_combat(tick_delta: float) -> void:
 
 	if _can_hit(_attack_target, 0.0):
 		_stop_moving()
-		_face(_attack_target.global_position - global_position, tick_delta)
+		_face(_target_point(_attack_target) - global_position, tick_delta)
 		if _swing_time < 0.0:
 			_swing_time = 0.0
 			_swing_landed = false
@@ -529,13 +535,31 @@ func _update_combat(tick_delta: float) -> void:
 	_chase_timer -= tick_delta
 	if _chase_timer <= 0.0:
 		_chase_timer = CHASE_REPATH_SEC
-		var goal: Vector3 = _attack_target.global_position
-		if not is_moving() or _destination.distance_to(goal) > 0.5:
+		var goal := _target_point(_attack_target)
+		# Buildings stay put, so one path is enough until it ends or the map changes.
+		if not is_moving() or (not _attack_target is StaticBody3D and _destination.distance_to(goal) > 0.5):
 			_move_to(goal)
+
+
+# Units are met at their centre, buildings and walls at the nearest part of their outline.
+func _target_point(target: Node3D) -> Vector3:
+	return target.get_closest_point(global_position) if target is StaticBody3D else target.global_position
+
+
+func _can_hit_structure(target: Node3D, extra_reach: float) -> bool:
+	var point := _target_point(target)
+	if _flat_distance_to(point) > maxf(STRUCTURE_REACH, attack_range + MELEE_REACH) + extra_reach:
+		return false
+	var chest := global_position + CHEST
+	var query := PhysicsRayQueryParameters3D.create(chest, Vector3(point.x, chest.y, point.z), SOLID_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	return hit.is_empty() or hit["collider"] == target
 
 
 # In reach, and no wall or building between the two chests.
 func _can_hit(target: Node3D, extra_reach: float) -> bool:
+	if target is StaticBody3D:
+		return _can_hit_structure(target, extra_reach)
 	if absf(target.global_position.y - global_position.y) > MAX_REACH_HEIGHT:
 		return false
 	if _flat_distance_to(target.global_position) > attack_range + MELEE_REACH + extra_reach:
@@ -635,7 +659,7 @@ func get_vitals() -> Dictionary:
 		"can_build": unit_type == UNIT_TYPE_VILLAGER,
 		"carry_type": _carry_type,
 		"carry_amount": _carry_amount,
-		"carry_capacity": CARRY_CAPACITY,
+		"carry_capacity": carry_capacity,
 		"task": _get_task_label(),
 	}
 
@@ -650,7 +674,25 @@ func get_buildable_buildings() -> Array:
 func apply_unit_definition(civ_id: String, type_id: String) -> void:
 	civilization_id = civ_id
 	unit_type = type_id if type_id != "" else UNIT_TYPE_VILLAGER
-	var stats := CivilizationCatalog.get_unit_stats(civ_id, unit_type)
+	_load_stats()
+	health = max_health
+	_refresh_model()
+
+
+# An upgrade finished: new stats now, and any extra health is added on top.
+func refresh_stats() -> void:
+	var old_max := max_health
+	_load_stats()
+	health = minf(max_health, health + maxf(0.0, max_health - old_max))
+	model.set_health_ratio(get_health_ratio())
+
+
+func _load_stats() -> void:
+	var stats := CivilizationCatalog.get_unit_stats(civilization_id, unit_type)
+	for stat in ["unit_display_name", "max_health", "attack_damage", "armor", "pierce_armor", "move_speed"]:
+		stats[stat] = TechState.modify(owner_id, unit_type, stat, stats[stat])
+	building_damage = TechState.modify(owner_id, unit_type, "building_damage", 0.0)
+	carry_capacity = int(TechState.modify(owner_id, unit_type, "carry_capacity", float(CARRY_CAPACITY)))
 	unit_display_name = str(stats.get("unit_display_name", unit_display_name))
 	unit_class = str(stats.get("unit_class", unit_class))
 	max_health = float(stats.get("max_health", max_health))
@@ -659,8 +701,6 @@ func apply_unit_definition(civ_id: String, type_id: String) -> void:
 	pierce_armor = float(stats.get("pierce_armor", pierce_armor))
 	attack_range = float(stats.get("attack_range", attack_range))
 	move_speed = float(stats.get("move_speed", DEFAULT_MOVE_SPEED))
-	health = max_health
-	_refresh_model()
 
 
 func apply_civilization(civ_id: String) -> void:

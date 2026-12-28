@@ -15,8 +15,12 @@ var finished_frame := -1
 var frame := 0
 var driving := false
 var failed := false
+var leave_early := false # host quits mid-match: the joiner must win and keep control
+var result := []
 var requested_start := false
 var joined_id := 0
+var joined_match_id := 0
+var last_check := -1
 var sim: Node
 var net: Node
 var state: Node
@@ -30,6 +34,7 @@ func _physics_process(_delta: float) -> bool:
 		var args := OS.get_cmdline_user_args()
 		role = args[0]
 		if args.size() > 1: port = int(args[1])
+		leave_early = args.size() > 2 and args[2] == "leave"
 		sim = root.get_node("SimulationManager")
 		net = root.get_node("MultiPlayerManager")
 		state = root.get_node("PlayerState")
@@ -48,7 +53,9 @@ func _physics_process(_delta: float) -> bool:
 		requested_start = true
 		joined_id = root.multiplayer.get_peers()[0]
 		net.start_multiplayer_game()
-	if role == "join": joined_id = root.multiplayer.get_unique_id()
+	if role == "join" and net.is_network_active():
+		joined_id = root.multiplayer.get_unique_id()
+		joined_match_id = joined_id
 	if current_scene == null or current_scene.scene_file_path != "res://src/Main.tscn":
 		if frame > 1500:
 			print("FAIL never entered the match")
@@ -59,6 +66,7 @@ func _physics_process(_delta: float) -> bool:
 	if not driving:
 		driving = true
 		sim.tick_finished.connect(_script)
+		sim.match_ended.connect(func(winner, left): result = [sim.current_tick, winner, left])
 	# Freeze now and then, at different moments on each side, like a real machine under load.
 	if frame % (190 if role == "join" else 430) == 0: OS.delay_msec(350)
 	if sim.current_tick > LAST_TICK:
@@ -68,13 +76,35 @@ func _physics_process(_delta: float) -> bool:
 
 
 func _script(tick: int) -> void:
+	if leave_early:
+		if role == "host" and tick == 200: quit(0)
+		if role == "join" and not result.is_empty() and tick > int(result[0]) + 60 and finished_frame < 0:
+			_check("wins when the host leaves", result[1] == joined_match_id and result[2] == true, result)
+			var mine := _unit("%d_villager" % joined_match_id)
+			_check("own units still ours", net.is_local_owner(mine))
+			sim.server_receive_command({"type": "MOVE", "unit_ids": [str(mine.name)], "target": Vector3(5, 0, 10)})
+			last_check = tick + 30
+			result = [1000000, result[1], result[2]]
+		if role == "join" and tick == last_check:
+			_check("and still take orders", _unit("%d_villager" % joined_match_id).is_moving())
+			print("join: %s" % ("FAILED" if failed else "PASS"))
+			quit(1 if failed else 0)
+		return
+	if tick == 1950: # settle the match the same way on both sides
+		for unit in sim.units_container.get_children():
+			if unit.owner_id == 1 and not unit.is_dead: unit.apply_damage(9999.0)
+	if tick == 2060:
+		_check("both sides see the joiner win", result.size() == 3 and result[1] == joined_id and not result[2], result)
+		var title = current_scene.get_node("PlayerHud/MatchResult").find_child("Title", true, false).text
+		_check("result panel", title == ("Defeat" if role == "host" else "Victory"), title)
 	if tick >= 300 and tick % 300 == 0: _report(tick)
 	if role == "host":
 		match tick:
 			100:
 				var view := cam.unproject_position(_unit("1_villager").global_position)
 				_check("camera starts over our own army", root.get_visible_rect().grow(-150).has_point(view), view)
-			700: _send({"type": "MOVE", "unit_ids": ["1_infantry", "1_villager", "%d_villager" % joined_id], "target": Vector3(20, 0, 15)})
+			700: _send({"type": "MOVE", "unit_ids": ["1_villager", "%d_villager" % joined_id], "target": Vector3(20, 0, 15)})
+			710: _send({"type": "ATTACK", "unit_ids": ["1_infantry"], "target_id": str(sim.buildings_container.get_child(0).name)})
 			720:
 				var theirs := _unit("%d_villager" % joined_id) # may have fallen in the opening fight
 				_check("host cannot move the other player's unit", theirs == null or not theirs.is_moving() or theirs._destination.x < 15.0)
@@ -113,11 +143,16 @@ func _script(tick: int) -> void:
 				_check("%s has its model and owner" % unit.unit_type, unit.model.get_child_count() > 0 and unit.owner_id == joined_id)
 			var ids := _own().filter(func(u): return u.unit_type == "villager").map(func(u): return str(u.name))
 			_send({"type": "GATHER", "unit_ids": ids, "node_id": "berry_bush_1"})
+		800:
+			_send({"type": "RESEARCH", "building_id": str(sim.buildings_container.get_child(0).name), "tech_id": "loom", "owner_id": joined_id})
 		1000:
 			var ids := _own().filter(func(u): return u.unit_type == "infantry").map(func(u): return str(u.name))
 			_check("two soldiers", ids.size() == 2)
 			_send({"type": "ATTACK", "unit_ids": ids, "target_id": "1_villager"})
 		2050:
+			_check("loom finished", _own().filter(func(u): return u.unit_type == "villager").all(func(u): return u.max_health == 55.0))
+			var hall = sim.buildings_container.get_child(0)
+			_check("host's soldier damaged the hall", hall.health < hall.max_health, hall.health)
 			_check("food was delivered", state.get_resource(joined_id, "food") > 90, state.get_resource(joined_id, "food"))
 			_check("group attack killed the host's villager", _unit("1_villager") == null or _unit("1_villager").is_dead)
 
@@ -159,6 +194,8 @@ func _report(tick: int) -> void:
 	for unit in sim.units_container.get_children():
 		if unit.is_dead: continue
 		parts.append("%s hp=%d (%.5f, %.5f)" % [str(unit.name).replace(str(joined_id), "P2"), unit.health, unit.global_position.x, unit.global_position.z])
+	for building in sim.buildings_container.get_children():
+		parts.append("%s hp=%.3f research=%s/%d" % [building.building_type, building.health, building.research_id, building.research_ticks_left])
 	parts.sort()
 	for peer in [1, joined_id]:
 		parts.append("res=%s" % str(state.RESOURCE_IDS.map(func(r): return state.get_resource(peer, r))))

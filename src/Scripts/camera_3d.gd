@@ -118,6 +118,11 @@ func on_unit_died(unit: Node3D) -> void:
 			_notify_hud()
 
 
+func on_building_destroyed(building: Node) -> void:
+	if selected_building == building:
+		_select([] as Array[CharacterBody3D])
+
+
 func _is_placing_wall() -> bool:
 	return BuildingCatalog.is_wall(_placing_building_id)
 
@@ -655,6 +660,9 @@ func _handle_movement(mouse_pos: Vector2) -> void:
 	var workers: Array[CharacterBody3D] = []
 	var others: Array[CharacterBody3D] = []
 	var building := _resolve_building_from_collider(result.collider)
+	if building != null and not MultiPlayerManager.is_local_owner(building):
+		_send_group_command(movers, {"type": "ATTACK", "target_id": str(building.name)})
+		return
 	var resource_node := _resolve_resource_node_from_collider(result.collider)
 	for unit in movers:
 		var can_work := _can_villager_build(unit, building) \

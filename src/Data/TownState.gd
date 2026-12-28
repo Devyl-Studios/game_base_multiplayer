@@ -25,6 +25,16 @@ func can_train_unit(owner_id: int) -> bool:
 	return get_population_used(owner_id) < get_population_cap(owner_id)
 
 
+# Out of the match: nobody left, and no finished building that could train anyone.
+func is_eliminated(owner_id: int) -> bool:
+	if get_population_used(owner_id) > 0:
+		return false
+	for role in [BuildingCatalog.ROLE_TOWN_HALL, BuildingCatalog.ROLE_BARRACKS]:
+		if count_completed_buildings(owner_id, role) > 0:
+			return false
+	return true
+
+
 func player_has_town_hall(owner_id: int) -> bool:
 	# Includes foundations — only one town hall may exist at a time.
 	return count_buildings(owner_id, BuildingCatalog.ROLE_TOWN_HALL, false) > 0

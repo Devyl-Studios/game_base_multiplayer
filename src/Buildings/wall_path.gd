@@ -1,17 +1,12 @@
-extends StaticBody3D
+extends "res://src/Buildings/structure.gd"
 
 # Freehand stone wall: polyline stored in points, mesh rebuilt via StoneWallMesher.
-
-@export var building_type: String = "stone_wall"
-@export var owner_id: int = 0
-@export var is_complete: bool = false
 
 @onready var mesh_instance: MeshInstance3D = $MeshInstance3D
 
 var _segment_shapes: Array[CollisionShape3D] = []
 
 var points: PackedVector3Array = PackedVector3Array()
-var _definition: Dictionary = {}
 var _centroid: Vector3 = Vector3.ZERO
 var _path_aabb: AABB = AABB()
 var _horizontal_radius: float = 1.0
@@ -36,6 +31,22 @@ func setup_from_points(
 	collision_layer = 1
 	collision_mask = 0
 	_rebuild()
+	_start_health()
+
+
+# A longer wall takes longer to knock down, within limits: it falls as one piece.
+func _base_health() -> float:
+	var length := StoneWallMesher.path_length(points)
+	return clampf(length * float(_definition.get("health_per_metre", 40.0)), 120.0, 400.0)
+
+
+func _health_bar_position() -> Vector3:
+	return to_local(_centroid) + Vector3.UP * (float(_definition.get("wall_height", StoneWallMesher.DEFAULT_HEIGHT)) + 0.6)
+
+
+# Walls have nothing to do each tick; buildings research here.
+func deterministic_update(_tick_delta: float) -> void:
+	pass
 
 
 func complete_construction() -> void:
@@ -43,6 +54,7 @@ func complete_construction() -> void:
 		return
 	is_complete = true
 	_apply_material()
+	_finish_health()
 
 
 func get_role() -> String:
@@ -75,6 +87,8 @@ func get_vitals() -> Dictionary:
 		"is_town_hall": false,
 		"is_house": false,
 		"is_wall": true,
+		"health": health,
+		"max_health": max_health,
 	}
 
 

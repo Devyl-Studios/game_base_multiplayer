@@ -36,18 +36,7 @@ const CLIP_HIT := "Hit_A"
 const CLIP_DEATH := "Death_A"
 const LOOPING_CLIPS := [CLIP_IDLE, CLIP_RUN, CLIP_CHOP, CLIP_PICK]
 
-const HEALTH_BAR_SHADER := "
-shader_type spatial;
-render_mode unshaded, shadows_disabled, cull_disabled;
-uniform float ratio = 1.0;
-void vertex() {
-	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
-}
-void fragment() {
-	vec3 full = mix(vec3(0.85, 0.2, 0.15), vec3(0.3, 0.8, 0.3), smoothstep(0.25, 0.65, ratio));
-	ALBEDO = UV.x <= ratio ? full : vec3(0.08);
-}"
-
+const HEALTH_BAR_SCRIPT := preload("res://src/UI/health_bar_3d.gd")
 var _character: Node3D = null
 var _anim: AnimationPlayer = null
 var _ring: MeshInstance3D = null
@@ -178,16 +167,7 @@ func _build_ring() -> void:
 
 
 func _build_health_bar() -> void:
-	var quad := QuadMesh.new()
-	quad.size = Vector2(1.1, 0.13)
-	var shader := Shader.new()
-	shader.code = HEALTH_BAR_SHADER
-	var mat := ShaderMaterial.new()
-	mat.shader = shader
-	_health_bar = MeshInstance3D.new()
-	_health_bar.mesh = quad
-	_health_bar.material_override = mat
-	_health_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_health_bar = HEALTH_BAR_SCRIPT.new()
 	_health_bar.position.y = 2.3
 	add_child(_health_bar)
 
@@ -196,4 +176,4 @@ func _refresh_health_bar() -> void:
 	if _health_bar == null:
 		return
 	_health_bar.visible = not _dead and (_selected or _health_ratio < 0.999)
-	(_health_bar.material_override as ShaderMaterial).set_shader_parameter("ratio", _health_ratio)
+	_health_bar.set_ratio(_health_ratio)

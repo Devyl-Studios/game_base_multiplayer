@@ -7,6 +7,8 @@ extends Node
 
 # Emitted after a tick has run, with the number of ticks completed so far.
 signal tick_finished(ticks_done: int)
+# winner_id is 0 for a draw. The simulation keeps running, so players may play on.
+signal match_ended(winner_id: int, opponent_left: bool)
 
 var current_tick: int = 0
 # Seconds of simulated time per tick. One tick runs per physics frame, so every peer
@@ -28,6 +30,7 @@ const COMMAND_DELAY := 5 # ticks between the host receiving a command and it tak
 # A client this many confirmed ticks behind runs extra ones per frame until it has caught up.
 const CATCH_UP_THRESHOLD := 10
 const CATCH_UP_TICKS := 4
+const MATCH_CHECK_TICKS := 30
 const HOSTILE_OWNER_ID := -1 # raiders: enemies of every player
 # Most the ground may vary under a building. Its stone skirt covers the difference.
 const MAX_FOOTPRINT_SLOPE := 1.5
@@ -36,11 +39,45 @@ var _next_building_serial: int = 1
 var _next_unit_serial: int = 2
 var _waiting_for_start := false # networked match: still loading somewhere
 var _loaded_peers: Dictionary = {} # host only: peer_id -> true
+var _players: Array[int] = [] # owners still competing in this match
+var match_over := false
 var _horizon := -1 # client only: last tick the host has confirmed
 
 func register_units_container(node: Node3D):
 	units_container = node
+	_players.clear()
+	match_over = false
 	print("SimulationManager: Units container registered successfully!")
+
+
+# Everyone who can win or lose this match, including a single-player enemy camp.
+func register_player(owner_id: int) -> void:
+	if owner_id not in _players:
+		_players.append(owner_id)
+
+
+# A player disconnected: whoever remains wins.
+func forfeit(owner_id: int) -> void:
+	if match_over:
+		return
+	_players.erase(owner_id)
+	if _waiting_for_start and MultiPlayerManager.is_hosting():
+		start_if_everyone_loaded() # they left while loading; begin_match sees nobody is left
+	elif _players.size() <= 1:
+		_end_match(_players[0] if _players.size() == 1 else MultiPlayerManager.get_local_peer_id(), true)
+
+
+func _check_match_over() -> void:
+	if match_over or _players.size() < 2:
+		return
+	var standing := _players.filter(func(id): return not TownState.is_eliminated(id))
+	if standing.size() <= 1:
+		_end_match(standing[0] if standing.size() == 1 else 0, false)
+
+
+func _end_match(winner_id: int, opponent_left: bool) -> void:
+	match_over = true
+	match_ended.emit(winner_id, opponent_left)
 
 
 func register_buildings_container(node: Node3D) -> void:
@@ -74,6 +111,7 @@ func reset_match(server_tick: int) -> void:
 	_loaded_peers.clear()
 	_horizon = -1
 	PlayerState.reset_all()
+	TechState.reset_all()
 
 
 # Sent to the host by every peer (itself included) once its match scene is ready.
@@ -99,7 +137,9 @@ func start_if_everyone_loaded() -> void:
 func begin_match(starting_units: Array) -> void:
 	var own_start := Vector3.ZERO
 	var own_count := 0
+	MultiPlayerManager.remember_local_peer()
 	for data in starting_units:
+		register_player(data["peer_id"])
 		spawn_local_unit(data["unit_id"], data["peer_id"], data["unit_type"], data["civ_id"], data["position"])
 		if data["peer_id"] == MultiPlayerManager.get_local_peer_id():
 			own_start += data["position"]
@@ -107,6 +147,8 @@ func begin_match(starting_units: Array) -> void:
 	if own_count > 0:
 		get_tree().call_group("rts_camera", "move_to_start", own_start / own_count)
 	_waiting_for_start = false
+	if _players.size() == 1:
+		_end_match(_players[0], true)
 
 
 # Reliable RPCs arrive in order, so every command up to this tick is already here.
@@ -152,6 +194,9 @@ func execute_tick(tick_id: int):
 	for cmd in commands:
 		apply_command(cmd)
 	get_tree().call_group("units", "deterministic_update", tick_rate)
+	get_tree().call_group("buildings", "deterministic_update", tick_rate)
+	if tick_id % MATCH_CHECK_TICKS == 0:
+		_check_match_over()
 
 
 func apply_command(cmd: Dictionary):
@@ -172,6 +217,8 @@ func apply_command(cmd: Dictionary):
 			_apply_build_command(cmd)
 		"TRAIN_UNIT":
 			_apply_train_unit(cmd)
+		"RESEARCH":
+			_apply_research(cmd)
 		"ATTACK":
 			_apply_attack_command(cmd)
 		"GATHER":
@@ -272,9 +319,6 @@ func _apply_train_unit(cmd: Dictionary) -> void:
 	var building := buildings_container.get_node_or_null(str(cmd.get("building_id", ""))) as Node3D
 	if building == null or not bool(building.is_complete):
 		return
-	if not building.has_method("is_town_hall") or not building.is_town_hall():
-		return
-
 	var owner_peer := int(building.owner_id)
 	var requester := int(cmd.get("owner_id", owner_peer))
 	if requester != owner_peer:
@@ -290,12 +334,30 @@ func _apply_train_unit(cmd: Dictionary) -> void:
 		return
 
 	var civ_id := MultiPlayerManager.get_civilization_for_peer(owner_peer)
-	if not PlayerState.spend(owner_peer, CivilizationCatalog.get_unit_cost(civ_id, unit_type)):
+	if not PlayerState.spend(owner_peer, TechState.get_unit_cost(owner_peer, civ_id, unit_type)):
 		print("SimulationManager: peer ", owner_peer, " cannot afford ", unit_type)
 		return
 
 	var spawn_pos := _find_spawn_position_near_building(building)
 	_spawn_unit(owner_peer, unit_type, civ_id, spawn_pos)
+
+
+func _apply_research(cmd: Dictionary) -> void:
+	if buildings_container == null:
+		return
+	var building := buildings_container.get_node_or_null(str(cmd.get("building_id", ""))) as Node3D
+	var tech_id := str(cmd.get("tech_id", ""))
+	var tech := TechCatalog.get_tech(tech_id)
+	if building == null or tech.is_empty() or not bool(building.is_complete):
+		return
+	var owner_peer := int(building.owner_id)
+	if int(cmd.get("owner_id", owner_peer)) != owner_peer:
+		return
+	if str(building.building_type) != str(tech["building"]) or building.research_id != "":
+		return
+	if TechState.get_problem(owner_peer, tech_id) != "" or not PlayerState.spend(owner_peer, tech["cost"]):
+		return
+	building.start_research(tech_id)
 
 
 # First free spot on rings around the building, on walkable ground.
@@ -502,7 +564,10 @@ func _rebuild_navigation() -> void:
 
 func _apply_attack_command(cmd: Dictionary) -> void:
 	var unit = _find_unit(str(cmd.get("unit_id", "")))
-	var target = units_container.get_node_or_null(str(cmd.get("target_id", "")))
+	var target_id := str(cmd.get("target_id", ""))
+	var target = units_container.get_node_or_null(target_id)
+	if target == null and buildings_container != null:
+		target = buildings_container.get_node_or_null(target_id)
 	if unit == null or target == null:
 		return
 	unit.assign_attack_task(target)
@@ -638,7 +703,7 @@ func _find_unit(unit_id: String) -> Node:
 func _authorize(cmd: Dictionary, sender: int) -> bool:
 	if units_container == null or buildings_container == null:
 		return false
-	if str(cmd.get("type", "")) == "TRAIN_UNIT":
+	if str(cmd.get("type", "")) in ["TRAIN_UNIT", "RESEARCH"]:
 		var building = buildings_container.get_node_or_null(str(cmd.get("building_id", "")))
 		cmd["owner_id"] = sender
 		return building != null and int(building.owner_id) == sender

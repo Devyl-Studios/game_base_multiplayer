@@ -2,7 +2,7 @@ extends SceneTree
 
 # Headless gameplay checks. Run one case at a time:
 #   godot --headless --path . --fixed-fps 60 -s tests/headless_test.gd -- <case> [map_id]
-# Cases: pathing, combat, wall, corners, slope, economy, group, input, starts. Exit code 1 means a check failed.
+# Cases: pathing, combat, wall, corners, slope, economy, group, input, starts, siege, defeat, upgrades. Exit code 1 means a check failed.
 
 var case := "pathing"
 var map_id := "bumpy_hills"
@@ -79,6 +79,138 @@ func _case_starts(_t: int) -> bool:
 				if sim.get_placement_problem("town_hall", ground(starts[i].x + x, starts[i].z + z)) == "": room += 1
 		check("start %d has room for a town hall" % i, room > 5, "%d spots" % room)
 	return true
+
+
+func place(type: String, owner: int, at: Vector3, complete := true) -> Node3D:
+	var building: Node3D = sim.BUILDING_SCENE.instantiate()
+	building.name = "%s_%d_%d" % [type, owner, sim.buildings_container.get_child_count()]
+	sim.buildings_container.add_child(building)
+	building.global_position = sim.get_building_position(type, at)
+	building.setup(type, owner, not complete)
+	return building
+
+
+# Soldiers knock down an enemy hall, a house and a wall; only then is the match won.
+func _case_siege(t: int) -> bool:
+	if t == 0:
+		notes = {"ended": []}
+		sim.match_ended.connect(func(winner, _left): notes.ended.append(winner))
+		notes["hall"] = place("town_hall", -1, ground(8, -8))
+		notes["site"] = place("house", -1, ground(-8, -8), false)
+		var wall = sim.WALL_SCENE.instantiate()
+		wall.name = "wall"
+		sim.buildings_container.add_child(wall)
+		wall.setup_from_points(StoneWallMesher.normalize_points([Vector3(-6, 0, 10), Vector3(0, 0, 10)]), -1, false, "stone_wall")
+		notes["wall"] = wall
+		loader.rebuild_navigation()
+		for i in 5: sim.spawn_local_unit("k%d" % i, 1, "infantry", "iron_kingdom", ground(-4.0 + i * 2.0, 3.0) + Vector3.UP * 0.1)
+		check("health set", notes.hall.health == 500.0 and notes.site.health == 40.0 and notes.wall.health == 240.0, [notes.hall.health, notes.site.health, notes.wall.health])
+		for r in 3: unit("raider_%d" % r).apply_damage(999.0)
+	if t == 60:
+		check("hall keeps the enemy in the match", notes.ended.is_empty())
+		var path := NavigationServer3D.map_get_path(loader.get_world_3d().navigation_map, ground(8, -2), ground(8, -14), true)
+		check("hall blocks the way", path.size() > 2)
+		send({"type": "ATTACK", "unit_ids": ["1_villager", "1_infantry"], "target_id": "wall"})
+		send({"type": "ATTACK", "unit_ids": ["k0"], "target_id": str(notes.site.name)})
+		send({"type": "ATTACK", "unit_ids": ["k1", "k2", "k3", "k4"], "target_id": str(notes.hall.name)})
+	if t > 60:
+		for key in ["hall", "site", "wall"]:
+			if not notes.has(key + "_down") and (not is_instance_valid(notes[key]) or notes[key].is_dead):
+				notes[key + "_down"] = t
+				print("  %s down after %.1fs" % [key, (t - 60) / 60.0])
+	var all_down: bool = notes.has("hall_down") and notes.has("site_down") and notes.has("wall_down")
+	if t == 300:
+		var hitting := ["k1", "k2", "k3", "k4"].filter(func(id): return unit(id)._swing_time >= 0.0).size()
+		check("all four reach the hall", hitting == 4, hitting)
+		check("villager hits the wall", unit("1_villager")._swing_time >= 0.0 and notes.wall.health < 240.0)
+	if (all_down and t > maxi(maxi(notes.hall_down, notes.site_down), notes.wall_down) + 300) or t > 6000:
+		check("all three destroyed", all_down)
+		check("removed from the game", sim.buildings_container.get_child_count() == 0)
+		check("freed after collapsing", not is_instance_valid(notes.hall))
+		var path := NavigationServer3D.map_get_path(loader.get_world_3d().navigation_map, ground(8, -2), ground(8, -14), true)
+		var walk := 0.0
+		for i in range(1, path.size()): walk += Vector2(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z).length()
+		check("way is open again", walk < 12.5, "%.1f m" % walk)
+		check("won exactly once", notes.ended == [1], notes.ended)
+		var result = loader.get_node("PlayerHud").get_node_or_null("MatchResult")
+		check("victory panel shown", result != null and result.find_child("Title", true, false).text == "Victory")
+		var middle: Vector2 = result.get_child(0).get_global_rect().get_center()
+		check("panel is centred", middle.distance_to(root.get_visible_rect().size * 0.5) < 5.0, middle)
+		return true
+	return false
+
+
+# Losing every unit is survivable with a town hall, and final without one.
+func _case_defeat(t: int) -> bool:
+	if t == 0:
+		notes = {"ended": [], "hall": place("town_hall", 1, ground(8, -8))}
+		sim.match_ended.connect(func(winner, _left): notes.ended.append(winner))
+		for id in ["1_villager", "1_infantry"]: unit(id).apply_damage(999.0)
+	if t == 80:
+		check("still in with a town hall", notes.ended.is_empty())
+		notes.hall.apply_damage(9999.0)
+	if t == 160:
+		check("defeated without one", notes.ended == [-1], notes.ended)
+		check("defeat panel shown", loader.get_node("PlayerHud/MatchResult").find_child("Title", true, false).text == "Defeat")
+		return true
+	return false
+
+
+# Research the whole tree through real commands and check what it adds up to.
+func _case_upgrades(t: int) -> bool:
+	var techs = root.get_node("TechState")
+	var catalog = root.get_node("TechCatalog")
+	var ask := func(b, id): send({"type": "RESEARCH", "building_id": str(b.name), "tech_id": id, "owner_id": 1})
+	if t == 0:
+		for r in 3: unit("raider_%d" % r).apply_damage(999.0)
+		notes = {"b": {}, "infantry_hp": unit("1_infantry").max_health, "damage": unit("1_infantry").attack_damage}
+		notes.b["town_hall"] = place("town_hall", 1, ground(8, -8))
+		check("blacksmith locked in the Dark Age", not root.get_node("BuildingCatalog").can_player_place("blacksmith", 1))
+		ask.call(notes.b.town_hall, "feudal_age")
+		ask.call(notes.b.town_hall, "wheelbarrow")
+		ask.call(notes.b.town_hall, "forging")
+	if t == 20:
+		check("age and building rules hold", notes.b.town_hall.research_id == "" and state.get_resource(1, "food") == 200)
+		notes["loom"] = t
+		ask.call(notes.b.town_hall, "loom")
+	if t == 40:
+		check("loom started and paid", notes.b.town_hall.research_id == "loom" and state.get_resource(1, "gold") == 80)
+		check("no effect before it finishes", unit("1_villager").max_health == 40.0)
+		unit("1_villager").apply_damage(10.0)
+	if t == 660:
+		check("loom done in 10 s", techs.has_tech(1, "loom") and unit("1_villager").max_health == 55.0 and unit("1_villager").health == 45.0, unit("1_villager").health)
+		for id in state.RESOURCE_IDS: state.add_resource(1, id, 100000)
+		var i := 0
+		for type in ["barracks", "blacksmith", "university"]:
+			notes.b[type] = place(type, 1, ground(-14.0 + i * 11.0, 10))
+			i += 1
+		loader.rebuild_navigation()
+	if t > 660:
+		for type in notes.b:
+			var b = notes.b[type]
+			if b.research_id != "":
+				b.research_ticks_left = mini(b.research_ticks_left, 5) # durations were checked with Loom
+			elif t % 10 == 0:
+				for id in techs.get_offered(1, type):
+					if techs.get_problem(1, id) == "":
+						ask.call(b, id)
+						break
+	if t > 660 and techs.get_count(1) == catalog.TECHS.size() or t > 4000:
+		check("every upgrade researched", techs.get_count(1) == catalog.TECHS.size(), "%d of %d" % [techs.get_count(1), catalog.TECHS.size()])
+		var soldier := unit("1_infantry")
+		check("Imperial Age", techs.get_age_name(1) == "Imperial Age")
+		check("infantry +30 health, +13 attack", soldier.max_health == notes.infantry_hp + 30.0 and soldier.attack_damage == notes.damage + 13.0, [soldier.max_health, soldier.attack_damage])
+		check("infantry are Champions with armor", soldier.unit_display_name == "Champion" and soldier.armor == 6.0 and soldier.building_damage == 2.0, soldier.armor)
+		check("squires", is_equal_approx(soldier.move_speed, 4.95))
+		check("villagers carry more", unit("1_villager").carry_capacity == 18, unit("1_villager").carry_capacity)
+		check("wood rate up 58%", is_equal_approx(techs.modify(1, "gather", "wood", 1.0), 1.584))
+		check("town hall stronger", is_equal_approx(notes.b.town_hall.max_health, 605.0) and is_equal_approx(notes.b.town_hall.health, 605.0) and notes.b.town_hall.armor == 3.0)
+		check("supplies cut the price", techs.get_unit_cost(1, "iron_kingdom", "infantry") == {"food": 45, "gold": 20}, techs.get_unit_cost(1, "iron_kingdom", "infantry"))
+		check("other side unaffected", techs.modify(-1, "infantry", "attack_damage", 8.0) == 8.0)
+		sim.spawn_local_unit("new", 1, "infantry", "iron_kingdom", ground(0, 4))
+		check("new recruits have them too", unit("new").health == soldier.max_health)
+		return true
+	return false
 
 
 # A villager and a soldier tour the map: hill top, both passes, all corners.

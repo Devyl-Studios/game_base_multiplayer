@@ -13,6 +13,7 @@ func _ready() -> void:
 			remove_child(placeholder)
 			placeholder.queue_free()
 	else:
+		SimulationManager.register_player(1)
 		_setup_host_starting_army()
 	if get_tree().current_scene and get_tree().current_scene.scene_file_path == MultiPlayerManager.MAIN_SCENE:
 		MultiPlayerManager.on_main_scene_ready()

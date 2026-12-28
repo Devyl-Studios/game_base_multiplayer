@@ -34,6 +34,15 @@ func _draw() -> void:
 		var res_color: Color = resource_node.get_minimap_color()
 		draw_rect(Rect2(res_pos - Vector2(2, 2), Vector2(4, 4)), res_color)
 
+	# Buildings as squares in their owner's colour.
+	for building in get_tree().get_nodes_in_group("buildings"):
+		var building_pos := _world_to_minimap(building.get_touch_position(), center, radius)
+		if building_pos.distance_to(center) > radius - 2.0:
+			continue
+		var half := 2.0 if building.get_role() == BuildingCatalog.ROLE_WALL else 4.0
+		var building_color := self_color if int(building.owner_id) == _get_local_peer_id() else enemy_color
+		draw_rect(Rect2(building_pos - Vector2.ONE * half, Vector2.ONE * half * 2.0), building_color.darkened(0.25))
+
 	# Clip unit dots to the circle by only drawing ones inside the radius.
 	var local_id := _get_local_peer_id()
 	for unit in get_tree().get_nodes_in_group("units"):

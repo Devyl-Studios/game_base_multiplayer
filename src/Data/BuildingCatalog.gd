@@ -6,15 +6,24 @@ extends Node
 const BUILDING_TOWN_HALL := "town_hall"
 const BUILDING_HOUSE := "house"
 const BUILDING_STONE_WALL := "stone_wall"
+const BUILDING_BARRACKS := "barracks"
+const BUILDING_BLACKSMITH := "blacksmith"
+const BUILDING_UNIVERSITY := "university"
 
 const ROLE_TOWN_HALL := "town_hall"
 const ROLE_HOUSE := "house"
 const ROLE_WALL := "wall"
+const ROLE_BARRACKS := "barracks"
+const ROLE_BLACKSMITH := "blacksmith"
+const ROLE_UNIVERSITY := "university"
 
 const COMMON_BUILDINGS: Array[String] = [
 	BUILDING_TOWN_HALL,
 	BUILDING_HOUSE,
 	BUILDING_STONE_WALL,
+	BUILDING_BARRACKS,
+	BUILDING_BLACKSMITH,
+	BUILDING_UNIVERSITY,
 ]
 
 const BUILDINGS := {
@@ -29,6 +38,8 @@ const BUILDINGS := {
 		"buildable_by": ["villager"],
 		"trains": ["villager", "infantry"],
 		"cost": {"wood": 100, "stone": 50},
+		"health": 500.0,
+		"armor": 1.0,
 		"is_dropoff": true,
 	},
 	BUILDING_HOUSE: {
@@ -43,6 +54,8 @@ const BUILDINGS := {
 		"population_bonus": TownState.POP_PER_HOUSE,
 		"requires_town_hall": true,
 		"cost": {"wood": 30},
+		"health": 200.0,
+		"armor": 0.0,
 	},
 	BUILDING_STONE_WALL: {
 		"id": BUILDING_STONE_WALL,
@@ -56,6 +69,57 @@ const BUILDINGS := {
 		"buildable_by": ["villager"],
 		"requires_town_hall": true,
 		"cost_per_metre": {"stone": 2},
+		"health_per_metre": 40.0,
+		"armor": 2.0,
+	},
+	# No models of their own yet: the two we have, resized and tinted.
+	BUILDING_BARRACKS: {
+		"id": BUILDING_BARRACKS,
+		"display_name": "Barracks",
+		"description": "Trains infantry and upgrades them. Needed for the Feudal Age.",
+		"role": ROLE_BARRACKS,
+		"mesh_path": "res://src/assets/TinyBuilding01.obj",
+		"texture_path": "res://src/assets/TinyBuilding01.png",
+		"scale": Vector3(1.1, 1.0, 1.1),
+		"tint": Color(0.95, 0.6, 0.5),
+		"buildable_by": ["villager"],
+		"trains": ["infantry"],
+		"requires_town_hall": true,
+		"cost": {"wood": 70},
+		"health": 400.0,
+		"armor": 1.0,
+	},
+	BUILDING_BLACKSMITH: {
+		"id": BUILDING_BLACKSMITH,
+		"display_name": "Blacksmith",
+		"description": "Improves infantry attack and armor. Needed for the Castle Age.",
+		"role": ROLE_BLACKSMITH,
+		"mesh_path": "res://src/assets/TinyBuilding01.obj",
+		"texture_path": "res://src/assets/TinyBuilding01.png",
+		"scale": Vector3(0.9, 0.9, 0.9),
+		"tint": Color(0.5, 0.5, 0.55),
+		"buildable_by": ["villager"],
+		"requires_town_hall": true,
+		"age": 1,
+		"cost": {"wood": 80},
+		"health": 350.0,
+		"armor": 1.0,
+	},
+	BUILDING_UNIVERSITY: {
+		"id": BUILDING_UNIVERSITY,
+		"display_name": "University",
+		"description": "Strengthens buildings and walls. Needed for the Imperial Age.",
+		"role": ROLE_UNIVERSITY,
+		"mesh_path": "res://src/assets/TallBuilding01.obj",
+		"texture_path": "res://src/assets/TallBuilding01.png",
+		"scale": Vector3(0.65, 0.6, 0.65),
+		"tint": Color(0.6, 0.75, 1.0),
+		"buildable_by": ["villager"],
+		"requires_town_hall": true,
+		"age": 2,
+		"cost": {"wood": 100, "stone": 30},
+		"health": 400.0,
+		"armor": 1.0,
 	},
 }
 
@@ -122,6 +186,8 @@ func can_player_place(building_id: String, owner_id: int) -> bool:
 	if def.is_empty():
 		return false
 
+	if TechState.get_age(owner_id) < int(def.get("age", 0)):
+		return false
 	var role := str(def.get("role", ""))
 	if role == ROLE_TOWN_HALL:
 		return not TownState.player_has_town_hall(owner_id)

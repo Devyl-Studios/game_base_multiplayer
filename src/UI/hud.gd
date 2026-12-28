@@ -30,7 +30,14 @@ extends Control
 @onready var top_happiness_label: Label = $TopBar/Margin/HBox/HappinessLabel
 @onready var minimap: Control = $MinimapFrame/Minimap
 
+const MATCH_RESULT_SCRIPT := preload("res://src/UI/match_result.gd")
+
 var _civ_label: Label = null
+var _research_menu: VBoxContainer = null
+var _research_title: Label = null
+var _research_bar: ProgressBar = null
+var _research_buttons: HFlowContainer = null
+var _menu_state: Array = [] # what the open menus were built from; rebuilt when it changes
 
 @export var map_half_size: Vector2 = Vector2(10.5, 14.5)
 @export var own_color: Color = Color(0.35, 0.85, 1.0, 1.0)
@@ -50,6 +57,8 @@ func set_map_half_size(half: Vector2) -> void:
 func _ready() -> void:
 	add_to_group("player_hud")
 	_ensure_civ_label()
+	_create_research_menu()
+	SimulationManager.match_ended.connect(_on_match_ended)
 	_show_empty_selection()
 	minimap.map_half_size = map_half_size
 	minimap.queue_redraw()
@@ -67,7 +76,41 @@ func _ensure_civ_label() -> void:
 	vbox.move_child(_civ_label, name_row.get_index() + 1)
 
 
+func _on_match_ended(winner_id: int, opponent_left: bool) -> void:
+	var result: Control = MATCH_RESULT_SCRIPT.new()
+	result.name = "MatchResult"
+	add_child(result)
+	result.show_result(winner_id, opponent_left)
+
+
+func _create_research_menu() -> void:
+	_research_menu = VBoxContainer.new()
+	_research_menu.visible = false
+	train_menu.get_parent().add_child(_research_menu)
+	_research_title = Label.new()
+	_research_title.add_theme_font_size_override("font_size", 14)
+	_research_title.add_theme_color_override("font_color", Color(0.75, 0.72, 0.55))
+	_research_menu.add_child(_research_title)
+	_research_bar = ProgressBar.new()
+	_research_bar.max_value = 1.0
+	_research_bar.custom_minimum_size.y = 16
+	_research_menu.add_child(_research_bar)
+	_research_buttons = HFlowContainer.new()
+	_research_menu.add_child(_research_buttons)
+
+
+# Menus depend on more than the selection: finished buildings, upgrades and ages.
+func _get_menu_state() -> Array:
+	var local_id := MultiPlayerManager.get_local_peer_id()
+	var state := [TechState.get_count(local_id), TownState.player_has_town_hall(local_id), TownState.player_has_completed_town_hall(local_id)]
+	if is_instance_valid(_selected_building) and "is_complete" in _selected_building:
+		state.append_array([_selected_building.is_complete, _selected_building.get("research_id")])
+	return state
+
+
 func _process(_delta: float) -> void:
+	if (not _selected_units.is_empty() or is_instance_valid(_selected_building)) and _get_menu_state() != _menu_state:
+		_refresh_selection()
 	_refresh_top_bar()
 	if _selected_units.size() > 1:
 		_refresh_group_vitals()
@@ -95,6 +138,8 @@ func _clear_selection() -> void:
 
 
 func _refresh_selection() -> void:
+	_menu_state = _get_menu_state()
+	_research_menu.visible = false
 	_clear_build_buttons()
 	_clear_train_buttons()
 	build_menu.visible = false
@@ -114,6 +159,7 @@ func _refresh_selection() -> void:
 		_show_building_selection(_selected_building.get_vitals())
 		_refresh_building_owner_label(_selected_building)
 		_refresh_train_menu(_selected_building)
+		_refresh_research_menu(_selected_building)
 		return
 
 	_show_empty_selection()
@@ -124,8 +170,7 @@ func _refresh_top_bar() -> void:
 	PlayerState.ensure_player(owner_id)
 	var snapshot: Dictionary = PlayerState.get_top_bar_snapshot(owner_id)
 
-	var civ_id := MultiPlayerManager.get_civilization_for_peer(owner_id)
-	top_civ_label.text = CivilizationCatalog.get_display_name(civ_id)
+	top_civ_label.text = TechState.get_age_name(owner_id)
 
 	var resources: Dictionary = snapshot.get("resources", {})
 	var rates: Dictionary = snapshot.get("rates", {})
@@ -182,6 +227,13 @@ func _refresh_train_button_states(owner_id: int) -> void:
 		for child in build_buttons.get_children():
 			if child is Button:
 				child.disabled = not _can_afford_button(child, owner_id)
+
+
+	if _research_menu.visible:
+		for child in _research_buttons.get_children():
+			var problem := TechState.get_problem(owner_id, str(child.get_meta("tech_id")))
+			child.disabled = problem != "" or not _can_afford_button(child, owner_id)
+			child.tooltip_text = child.get_meta("description") + ("" if problem == "" else "\n" + problem + ".")
 
 
 func _can_afford_button(button: Button, owner_id: int) -> bool:
@@ -257,7 +309,7 @@ func _refresh_group_vitals() -> void:
 func _show_building_selection(vitals: Dictionary) -> void:
 	selection_panel.visible = true
 	name_row.visible = true
-	health_row.visible = false
+	health_row.visible = vitals.has("max_health") # resources share this panel
 	stats_block.visible = false
 	if _civ_label:
 		_civ_label.visible = false
@@ -296,6 +348,12 @@ func _format_unit_class(vitals: Dictionary) -> String:
 func _refresh_building_vitals(vitals: Dictionary) -> void:
 	unit_name_label.text = str(vitals.get("name", "Building"))
 	unit_class_label.text = str(vitals.get("status", ""))
+	if vitals.has("max_health"):
+		health_bar.max_value = float(vitals["max_health"])
+		health_bar.value = float(vitals["health"])
+		health_label.text = "%d / %d" % [ceili(vitals["health"]), int(vitals["max_health"])]
+	if _research_bar.visible and is_instance_valid(_selected_building) and _selected_building.has_method("get_research_progress"):
+		_research_bar.value = _selected_building.get_research_progress()
 
 	if bool(vitals.get("is_house", false)):
 		var bonus := int(vitals.get("population_bonus", TownState.POP_PER_HOUSE))
@@ -341,7 +399,8 @@ func _refresh_train_menu(building: Node3D) -> void:
 	if building == null or not building.has_method("get_vitals"):
 		return
 	var vitals: Dictionary = building.get_vitals()
-	if not bool(vitals.get("is_town_hall", false)) or not bool(vitals.get("is_complete", false)):
+	var trainable: Array = vitals.get("trainable_units", [])
+	if trainable.is_empty():
 		return
 
 	var owner_id := int(vitals.get("owner_id", 0))
@@ -350,13 +409,12 @@ func _refresh_train_menu(building: Node3D) -> void:
 
 	train_menu.visible = true
 
-	var trainable: Array = vitals.get("trainable_units", [])
 	var civ_id := MultiPlayerManager.get_civilization_for_peer(owner_id)
 	for unit_type in trainable:
 		var type_id := str(unit_type)
 		var stats := CivilizationCatalog.get_unit_stats(civ_id, type_id)
-		var label := str(stats.get("unit_display_name", type_id.capitalize()))
-		var cost := CivilizationCatalog.get_unit_cost(civ_id, type_id)
+		var label := str(TechState.modify(owner_id, type_id, "unit_display_name", stats.get("unit_display_name", type_id.capitalize())))
+		var cost := TechState.get_unit_cost(owner_id, civ_id, type_id)
 		var button := Button.new()
 		button.text = _label_with_cost(label, PlayerState.format_cost(cost))
 		button.focus_mode = Control.FOCUS_NONE
@@ -364,6 +422,50 @@ func _refresh_train_menu(building: Node3D) -> void:
 		button.disabled = not TownState.can_train_unit(owner_id) or not PlayerState.can_afford(owner_id, cost)
 		button.pressed.connect(_on_train_button_pressed.bind(str(building.name), type_id))
 		train_buttons.add_child(button)
+
+
+# The next step of every upgrade this building offers, or progress on the current one.
+func _refresh_research_menu(building: Node3D) -> void:
+	for child in _research_buttons.get_children():
+		_research_buttons.remove_child(child)
+		child.queue_free()
+	var local_id := MultiPlayerManager.get_local_peer_id()
+	if not building.has_method("start_research") or not building.is_complete or int(building.owner_id) != local_id:
+		return
+
+	var busy: bool = building.research_id != ""
+	_research_bar.visible = busy
+	_research_buttons.visible = not busy
+	if busy:
+		_research_menu.visible = true
+		_research_title.text = "Researching %s" % TechCatalog.get_tech(building.research_id)["name"]
+		_research_bar.value = building.get_research_progress()
+		return
+
+	var offered := TechState.get_offered(local_id, str(building.building_type))
+	_research_menu.visible = not offered.is_empty()
+	_research_title.text = "Upgrades"
+	for tech_id in offered:
+		var tech := TechCatalog.get_tech(tech_id)
+		var button := Button.new()
+		button.text = _label_with_cost(tech["name"], PlayerState.format_cost(tech["cost"]))
+		button.add_theme_font_size_override("font_size", 13)
+		button.focus_mode = Control.FOCUS_NONE
+		button.set_meta("cost", tech["cost"])
+		button.set_meta("tech_id", tech_id)
+		button.set_meta("description", tech["description"])
+		button.pressed.connect(_on_research_button_pressed.bind(str(building.name), tech_id))
+		_research_buttons.add_child(button)
+	_refresh_train_button_states(local_id)
+
+
+func _on_research_button_pressed(building_id: String, tech_id: String) -> void:
+	_send_command({
+		"type": "RESEARCH",
+		"building_id": building_id,
+		"tech_id": tech_id,
+		"owner_id": MultiPlayerManager.get_local_peer_id(),
+	})
 
 
 func _clear_build_buttons() -> void:

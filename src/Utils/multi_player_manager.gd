@@ -19,6 +19,9 @@ var local_username: String = "Player"
 # Plain default — do not call CivilizationCatalog here (member init can run before autoload is ready).
 var local_civilization_id: String = "iron_kingdom"
 
+# Our id in the current match. Kept after the connection drops, so our units stay ours.
+var _match_peer_id := 1
+
 var player_usernames: Dictionary = {} # peer_id -> display name (cosmetic only)
 var player_civilizations: Dictionary = {} # peer_id -> civ id
 
@@ -151,9 +154,13 @@ func is_offline_or_server() -> bool:
 # Local peer id. Offline and broken/inactive peers fall back to host id 1.
 func get_local_peer_id() -> int:
 	if not _is_peer_connected():
-		return 1
+		return _match_peer_id
 	var id := multiplayer.get_unique_id()
 	return id if id != 0 else 1
+
+
+func remember_local_peer() -> void:
+	_match_peer_id = get_local_peer_id()
 
 
 # Safe replacement for Node.is_multiplayer_authority() (which errors when no peer is active).
@@ -172,6 +179,7 @@ func is_local_owner(node: Node) -> bool:
 func prepare_single_player() -> void:
 	stop_lobby_discovery()
 	disconnect_session()
+	SimulationManager.reset_match(0) # nothing carries over from the last match
 	player_usernames[1] = local_username
 	player_civilizations[1] = local_civilization_id
 
@@ -216,6 +224,7 @@ func leave_lobby() -> void:
 # Close the network session only — used when re-hosting/re-joining from the same lobby screen.
 func disconnect_session() -> void:
 	_stop_discovery_broadcast()
+	_match_peer_id = 1
 	if multiplayer.multiplayer_peer:
 		multiplayer.multiplayer_peer.close()
 		multiplayer.multiplayer_peer = null
@@ -475,8 +484,7 @@ func _on_peer_disconnected(id: int) -> void:
 	# Free every unit owned by the disconnected peer (villager + infantry, …).
 	for unit in find_units_by_owner(id):
 		unit.queue_free()
-	if _is_hosting():
-		SimulationManager.start_if_everyone_loaded() # they may have left while loading
+	SimulationManager.forfeit(id)
 
 
 func find_unit_by_owner(owner_id: int) -> Node:

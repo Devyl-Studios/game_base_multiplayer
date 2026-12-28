@@ -148,6 +148,7 @@ func _load_heightfield(mount: Node3D) -> void:
 func _spawn_raider_camp() -> void:
 	if MultiPlayerManager.is_network_active():
 		return
+	SimulationManager.register_player(SimulationManager.HOSTILE_OWNER_ID)
 	for i in RAIDER_CAMP.size():
 		var spot: Vector2 = RAIDER_CAMP[i]
 		SimulationManager.spawn_local_unit(

@@ -1,19 +1,19 @@
-extends StaticBody3D
+extends "res://src/Buildings/structure.gd"
 
 # Foundation → completed structure. Villagers finish construction by walking into touch range.
-
-@export var building_type: String = ""
-@export var owner_id: int = 0
-@export var is_complete: bool = false
 
 @onready var mesh_instance: MeshInstance3D = $MeshInstance3D
 @onready var collision_shape: CollisionShape3D = $CollisionShape3D
 
-var _definition: Dictionary = {}
 var _collision_half_extents: Vector3 = Vector3.ONE
 const APPROACH_MARGIN := 0.6
 const SKIRT_DEPTH := 2.0 # stone base below the floor, hides the gap on sloping ground
 var _skirt: MeshInstance3D = null
+
+# Upgrade being researched here, if any. Counted in ticks so every peer finishes together.
+var research_id := ""
+var research_ticks_left := 0
+var research_ticks_total := 0
 
 
 func setup(building_id: String, peer_owner: int, as_foundation: bool = true) -> void:
@@ -23,6 +23,7 @@ func setup(building_id: String, peer_owner: int, as_foundation: bool = true) -> 
 	_definition = BuildingCatalog.get_building(building_id)
 	add_to_group("buildings")
 	_apply_visuals()
+	_start_health()
 
 
 func complete_construction() -> void:
@@ -30,6 +31,32 @@ func complete_construction() -> void:
 		return
 	is_complete = true
 	_apply_visuals()
+	_finish_health()
+
+
+# Called once per simulation tick on every peer.
+func deterministic_update(_tick_delta: float) -> void:
+	if research_id == "":
+		return
+	research_ticks_left -= 1
+	if research_ticks_left <= 0:
+		var finished := research_id
+		research_id = ""
+		TechState.complete(owner_id, finished)
+
+
+func start_research(tech_id: String) -> void:
+	research_id = tech_id
+	research_ticks_total = int(round(float(TechCatalog.get_tech(tech_id)["time"]) / SimulationManager.tick_rate))
+	research_ticks_left = research_ticks_total
+
+
+func get_research_progress() -> float:
+	return 1.0 - float(research_ticks_left) / maxi(research_ticks_total, 1) if research_id != "" else 0.0
+
+
+func _health_bar_position() -> Vector3:
+	return Vector3(collision_shape.position.x, collision_shape.position.y + _collision_half_extents.y + SKIRT_DEPTH * 0.5 + 0.6, collision_shape.position.z)
 
 
 func get_role() -> String:
@@ -59,6 +86,8 @@ func get_vitals() -> Dictionary:
 		"is_building": true,
 		"is_town_hall": is_town_hall(),
 		"is_house": is_house(),
+		"health": health,
+		"max_health": max_health,
 	}
 
 	if is_house():
@@ -66,6 +95,7 @@ func get_vitals() -> Dictionary:
 	if is_town_hall() and is_complete:
 		info["population_used"] = TownState.get_population_used(owner_id)
 		info["population_cap"] = TownState.get_population_cap(owner_id)
+	if is_complete:
 		info["trainable_units"] = BuildingCatalog.get_trainable_units(building_type)
 
 	return info
@@ -124,7 +154,7 @@ func _apply_visuals() -> void:
 		mat.albedo_texture = load(texture_path)
 
 	if is_complete:
-		mat.albedo_color = Color(1, 1, 1, 1)
+		mat.albedo_color = _definition.get("tint", Color.WHITE)
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	else:
 		# Ghost / foundation look until a villager touches it.
