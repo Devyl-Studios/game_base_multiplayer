@@ -489,18 +489,23 @@ func _apply_place_foundation(cmd: Dictionary) -> void:
 
 	var building_name := str(cmd.get("building_id", "b_%d" % current_tick))
 
-	var building = BUILDING_SCENE.instantiate()
-	building.name = building_name
-	buildings_container.add_child(building)
-	building.global_position = get_building_position(building_type, target)
-	if building.has_method("setup"):
-		building.setup(building_type, owner_peer, true)
+	var building := spawn_building(building_name, building_type, owner_peer, target, true)
 	_rebuild_navigation()
 
 	if unit.has_method("assign_build_task"):
 		unit.assign_build_task(building)
 	else:
 		unit.set_movement_target(building.global_position)
+
+
+# Adds a building on this machine. As with units, every peer makes the same call.
+func spawn_building(building_name: String, building_type: String, owner_peer: int, target: Vector3, as_foundation: bool) -> Node3D:
+	var building: Node3D = BUILDING_SCENE.instantiate()
+	building.name = building_name
+	buildings_container.add_child(building)
+	building.global_position = get_building_position(building_type, target)
+	building.setup(building_type, owner_peer, as_foundation)
+	return building
 
 
 func _apply_place_wall(cmd: Dictionary) -> void:

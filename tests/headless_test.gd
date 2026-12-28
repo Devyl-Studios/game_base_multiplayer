@@ -82,12 +82,7 @@ func _case_starts(_t: int) -> bool:
 
 
 func place(type: String, owner: int, at: Vector3, complete := true) -> Node3D:
-	var building: Node3D = sim.BUILDING_SCENE.instantiate()
-	building.name = "%s_%d_%d" % [type, owner, sim.buildings_container.get_child_count()]
-	sim.buildings_container.add_child(building)
-	building.global_position = sim.get_building_position(type, at)
-	building.setup(type, owner, not complete)
-	return building
+	return sim.spawn_building("%s_%d_%d" % [type, owner, sim.buildings_container.get_child_count()], type, owner, at, not complete)
 
 
 # Soldiers knock down an enemy hall, a house and a wall; only then is the match won.
@@ -327,10 +322,7 @@ func _case_corners(t: int) -> bool:
 			wall.name = "w%d" % i
 			sim.buildings_container.add_child(wall)
 			wall.setup_from_points(StoneWallMesher.normalize_points(walls[i]), 1, false, "stone_wall")
-		var hall = sim.BUILDING_SCENE.instantiate()
-		sim.buildings_container.add_child(hall)
-		hall.global_position = ground(-8, 6)
-		hall.setup("town_hall", 1, false)
+		place("town_hall", 1, ground(-8, 6))
 		loader.rebuild_navigation()
 		# Each pair of points straddles one obstacle; units go there and back.
 		notes = {"pairs": [
