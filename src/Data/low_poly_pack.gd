@@ -5,6 +5,7 @@ extends RefCounted
 
 const CHARACTERS := "res://src/assets/characters/"
 const DIR := "res://src/assets/low_poly/"
+const TREES := "res://src/assets/trees/"
 const BODY := ["*_Body", "*_Head", "*_ArmLeft", "*_ArmRight", "*_LegLeft", "*_LegRight"]
 const FIGHTER_CLIPS := {
 	"idle": "Idle", "run": "Running_A", "walk": "Walking_A", "attack": "1H_Melee_Attack_Slice_Diagonal",
@@ -61,7 +62,17 @@ static var PACK := {
 		"farm": {"model": DIR + "buildings/field_crop.glb", "empty_model": DIR + "buildings/field_fallow.glb", "offset": [0.0, -0.08, 0.0]},
 	},
 	"resources": {
-		"tree": {"models": [DIR + "nature/tree_single_A.gltf", DIR + "nature/tree_single_B.gltf"], "scale": 2.5},
+		"tree": {
+			"models": [
+				[TREES + "fir_a.gltf", TREES + "fir_b.gltf", TREES + "pine_a.gltf", TREES + "pine_b.gltf",
+					TREES + "pine_c.gltf", TREES + "fir_c.gltf", TREES + "young_fir.gltf", TREES + "young_pine.gltf"],
+				[TREES + "leafy.gltf", TREES + "leafy.gltf", TREES + "olive.gltf", TREES + "gnarled_a.gltf"],
+				[TREES + "jacaranda.gltf", TREES + "gnarled_b.gltf", TREES + "bush.gltf", TREES + "quiver.gltf"],
+			],
+			"sink": 0.2,
+			"stump": TREES + "stump.gltf",
+			"log": TREES + "log.gltf",
+		},
 		"stone_outcrop": {"models": [DIR + "nature/rock_single_E.gltf"], "scale": 4.2},
 		"gold_vein": {"models": [DIR + "nature/rock_single_E.gltf"], "scale": 4.2, "tint": [0.95, 0.74, 0.2]},
 	},
