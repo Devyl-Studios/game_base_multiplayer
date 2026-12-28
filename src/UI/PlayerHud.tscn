@@ -242,9 +242,10 @@ theme_override_colors/font_color = Color(0.75, 0.72, 0.55, 1)
 theme_override_font_sizes/font_size = 14
 text = "Build"
 
-[node name="BuildButtons" type="HBoxContainer" parent="BottomBar/SelectionPanel/Margin/VBox/BuildMenu"]
+[node name="BuildButtons" type="HFlowContainer" parent="BottomBar/SelectionPanel/Margin/VBox/BuildMenu"]
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
 
 [node name="TrainMenu" type="VBoxContainer" parent="BottomBar/SelectionPanel/Margin/VBox"]
 visible = false
