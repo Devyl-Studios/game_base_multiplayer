@@ -245,6 +245,7 @@ func _finish_wall_stroke() -> void:
 		_wall_stroke_points = PackedVector3Array()
 		if _placement_ghost != null:
 			_placement_ghost.visible = false
+		get_tree().call_group("player_hud", "notify", "Wall too short: drag to draw it")
 		return
 
 	var builder := _fp_unit if _fp_mode and _fp_unit != null else selected_unit
@@ -630,7 +631,9 @@ func _handle_foundation_placement(mouse_pos: Vector2) -> void:
 	var result = _get_raycast_result(mouse_pos)
 	if result.is_empty():
 		return
-	if SimulationManager.get_placement_problem(_placing_building_id, result.position) != "":
+	var problem := SimulationManager.get_placement_problem(_placing_building_id, result.position)
+	if problem != "":
+		get_tree().call_group("player_hud", "notify", problem.left(1).to_upper() + problem.substr(1))
 		return # ghost is red: keep it active so another spot can be picked
 
 	var cmd = {
