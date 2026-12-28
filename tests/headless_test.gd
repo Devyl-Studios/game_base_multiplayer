@@ -3,7 +3,7 @@ extends SceneTree
 # Headless gameplay checks. Run one case at a time:
 #   godot --headless --path . --fixed-fps 60 -s tests/headless_test.gd -- <case> [map_id]
 # Cases: pathing, combat, wall, corners, slope, economy, group, input, starts, siege, defeat, upgrades,
-# farm, archer, counters, packs, menus, trees, forests. Exit code 1 means a check failed.
+# farm, archer, counters, packs, menus, trees, forests, ground. Exit code 1 means a check failed.
 
 var case := "pathing"
 var map_id := "bumpy_hills"
@@ -775,6 +775,28 @@ func _case_forests(_t: int) -> bool:
 		var route := NavigationServer3D.map_get_path(nav, ground(0, 0), at, true)
 		if route.is_empty() or Vector2(route[-1].x - at.x, route[-1].z - at.z).length() > 1.0: unreachable += 1
 	check("every tree can be reached", unreachable == 0, unreachable)
+	return true
+
+
+# What is drawn is what units stand on, and it shows where trees and buildings are.
+func _case_ground(_t: int) -> bool:
+	var painter = loader._painter
+	var strength := func(channel: int, at: Vector3) -> int:
+		var cell := Vector2i(((Vector2(at.x, at.z) / painter._half + Vector2.ONE) * 0.5 * painter.MASK_SIZE).floor())
+		return painter._mask[(cell.y * painter.MASK_SIZE + cell.x) * 3 + channel]
+	if loader._heightfield != null:
+		var points: PackedVector3Array = loader._heightfield.get_node("Surface").mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var off := 0
+		for point in points:
+			if absf(point.y - sim.get_ground_height(point.x, point.z)) > 0.01: off += 1
+		check("drawn surface matches the ground", points.size() > 4000 and off == 0, off)
+	var trees: Array = sim.resources_container.get_children().filter(func(n): return n.kind == "tree")
+	check("forest floor under every tree", trees.all(func(n): return strength.call(0, n.position) > 200))
+	check("grass in the open", strength.call(0, ground(0, 0)) == 0 and strength.call(1, ground(0, 0)) == 0)
+	place("house", 1, ground(0, 0))
+	check("nothing painted before the map changes", strength.call(1, ground(0, 0)) == 0)
+	loader.rebuild_navigation()
+	check("bare earth around a building", strength.call(1, ground(0, 0)) == 255)
 	return true
 
 
