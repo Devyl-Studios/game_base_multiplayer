@@ -69,7 +69,7 @@ func _physics_process(_delta: float) -> bool:
 		sim.tick_finished.connect(_script)
 		sim.match_ended.connect(func(winner, left): result = [sim.current_tick, winner, left])
 	# Freeze now and then, at different moments on each side, like a real machine under load.
-	if frame % (190 if role == "join" else 430) == 0: OS.delay_msec(350)
+	if frame % (23 if role == "join" else 211) == 0: OS.delay_msec(150 if role == "join" else 300)
 	if sim.current_tick > LAST_TICK:
 		print("%s: %s" % [role, "FAILED" if failed else "PASS"])
 		finished_frame = frame
