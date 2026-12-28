@@ -115,6 +115,18 @@ const TECHS := {
 		"cost": {"food": 120, "gold": 60}, "time": 28.0,
 		"effects": [["infantry", "armor", "add", 1.0], ["infantry", "pierce_armor", "add", 2.0]],
 		"description": "Infantry +1 armor, +2 pierce armor."},
+	"fletching": {"name": "Fletching", "building": "blacksmith", "age": 1,
+		"cost": {"food": 40, "gold": 20}, "time": 18.0,
+		"effects": [["archer", "attack_damage", "add", 1.0], ["archer", "attack_range", "add", 1.0]],
+		"description": "Archers +1 attack, +1 range."},
+	"bodkin_arrow": {"name": "Bodkin Arrow", "building": "blacksmith", "age": 2, "after": "fletching",
+		"cost": {"food": 80, "gold": 40}, "time": 22.0,
+		"effects": [["archer", "attack_damage", "add", 1.0], ["archer", "attack_range", "add", 1.0]],
+		"description": "Archers +1 attack, +1 range."},
+	"bracer": {"name": "Bracer", "building": "blacksmith", "age": 3, "after": "bodkin_arrow",
+		"cost": {"food": 120, "gold": 80}, "time": 28.0,
+		"effects": [["archer", "attack_damage", "add", 1.0], ["archer", "attack_range", "add", 1.0]],
+		"description": "Archers +1 attack, +1 range."},
 
 	# --- University ---
 	"masonry": {"name": "Masonry", "building": "university", "age": 2,
