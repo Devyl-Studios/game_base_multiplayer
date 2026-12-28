@@ -165,6 +165,26 @@ const TECHS := {
 		"cost": {"food": 80, "wood": 60}, "time": 25.0, "effects": [["archer", "attack_interval", "mul", 0.85]],
 		"description": "Archers shoot 18% faster."},
 
+	# --- Stable ---
+	"bloodlines": {"name": "Bloodlines", "building": "stable", "age": 1,
+		"cost": {"food": 60, "gold": 40}, "time": 20.0, "effects": [["cavalry", "max_health", "add", 20.0]],
+		"description": "Cavalry +20 health."},
+	"husbandry": {"name": "Husbandry", "building": "stable", "age": 2,
+		"cost": {"food": 60}, "time": 20.0, "effects": [["cavalry", "move_speed", "mul", 1.1]],
+		"description": "Cavalry move 10% faster."},
+	"knight": {"name": "Knight", "building": "stable", "age": 2,
+		"cost": {"food": 100, "gold": 60}, "time": 25.0,
+		"effects": [["cavalry", "max_health", "add", 25.0], ["cavalry", "attack_damage", "add", 3.0], ["cavalry", "armor", "add", 1.0], ["cavalry", "unit_display_name", "set", "Knight"]],
+		"description": "Cavalry +25 health, +3 attack, +1 armor."},
+	"cavalier": {"name": "Cavalier", "building": "stable", "age": 3, "after": "knight",
+		"cost": {"food": 120, "gold": 120}, "time": 35.0,
+		"effects": [["cavalry", "max_health", "add", 20.0], ["cavalry", "attack_damage", "add", 2.0], ["cavalry", "unit_display_name", "set", "Cavalier"]],
+		"description": "Cavalry +20 health, +2 attack."},
+	"paladin": {"name": "Paladin", "building": "stable", "age": 3, "after": "cavalier",
+		"cost": {"food": 300, "gold": 180}, "time": 45.0,
+		"effects": [["cavalry", "max_health", "add", 20.0], ["cavalry", "attack_damage", "add", 2.0], ["cavalry", "pierce_armor", "add", 1.0], ["cavalry", "unit_display_name", "set", "Paladin"]],
+		"description": "Cavalry +20 health, +2 attack, +1 pierce armor."},
+
 	# --- University ---
 	"masonry": {"name": "Masonry", "building": "university", "age": 2,
 		"cost": {"food": 60, "wood": 70}, "time": 20.0,
