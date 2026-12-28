@@ -7,6 +7,8 @@ extends Node
 
 # Emitted after a tick has run, with the number of ticks completed so far.
 signal tick_finished(ticks_done: int)
+# An order could not be carried out, or work had to stop. For telling that player, nothing else.
+signal order_failed(owner_id: int, reason: String)
 # winner_id is 0 for a draw. The simulation keeps running, so players may play on.
 signal match_ended(winner_id: int, opponent_left: bool)
 
