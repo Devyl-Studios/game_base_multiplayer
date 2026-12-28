@@ -85,6 +85,16 @@ func spend(peer_id: int, cost: Dictionary) -> bool:
 	return true
 
 
+# "Not enough food (20 more), gold (5 more)", or "" if it can be paid.
+func format_missing(peer_id: int, cost: Dictionary) -> String:
+	var parts: Array[String] = []
+	for resource_id in RESOURCE_IDS:
+		var missing := int(cost.get(resource_id, 0)) - get_resource(peer_id, resource_id)
+		if missing > 0:
+			parts.append("%s (%d more)" % [resource_id, missing])
+	return "Not enough " + ", ".join(parts) if not parts.is_empty() else ""
+
+
 # "50 food, 20 gold" — fixed resource order so buttons read consistently.
 func format_cost(cost: Dictionary) -> String:
 	var parts: Array[String] = []
