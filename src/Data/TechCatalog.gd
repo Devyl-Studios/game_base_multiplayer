@@ -165,6 +165,9 @@ const TECHS := {
 		"cost": {"food": 120, "wood": 80}, "time": 30.0,
 		"effects": [["building", "max_health", "mul", 1.1], ["building", "armor", "add", 1.0]],
 		"description": "Buildings and walls +10% health, +1 armor."},
+	"chemistry": {"name": "Chemistry", "building": "university", "age": 3,
+		"cost": {"food": 120, "gold": 80}, "time": 30.0, "effects": [["archer", "attack_damage", "add", 1.0]],
+		"description": "Archers +1 attack."},
 }
 
 
