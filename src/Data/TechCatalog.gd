@@ -139,6 +139,18 @@ const TECHS := {
 		"cost": {"food": 100, "gold": 100}, "time": 28.0,
 		"effects": [["archer", "armor", "add", 1.0], ["archer", "pierce_armor", "add", 2.0]],
 		"description": "Archers +1 armor, +2 pierce armor."},
+	"scale_barding": {"name": "Scale Barding", "building": "blacksmith", "age": 1,
+		"cost": {"food": 60}, "time": 18.0,
+		"effects": [["cavalry", "armor", "add", 1.0], ["cavalry", "pierce_armor", "add", 1.0]],
+		"description": "Cavalry +1 armor, +1 pierce armor."},
+	"chain_barding": {"name": "Chain Barding", "building": "blacksmith", "age": 2, "after": "scale_barding",
+		"cost": {"food": 100, "gold": 60}, "time": 22.0,
+		"effects": [["cavalry", "armor", "add", 1.0], ["cavalry", "pierce_armor", "add", 1.0]],
+		"description": "Cavalry +1 armor, +1 pierce armor."},
+	"plate_barding": {"name": "Plate Barding", "building": "blacksmith", "age": 3, "after": "chain_barding",
+		"cost": {"food": 140, "gold": 80}, "time": 28.0,
+		"effects": [["cavalry", "armor", "add", 1.0], ["cavalry", "pierce_armor", "add", 2.0]],
+		"description": "Cavalry +1 armor, +2 pierce armor."},
 
 	# --- Archery Range ---
 	"crossbowman": {"name": "Crossbowman", "building": "archery_range", "age": 2,
