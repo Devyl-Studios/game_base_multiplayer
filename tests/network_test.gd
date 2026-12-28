@@ -5,7 +5,7 @@ extends SceneTree
 #   godot --headless --path . -s tests/network_test.gd -- join
 # The joining player drives the game with real mouse events: box select, group orders,
 # building, training, gathering, fighting. Both sides print STATE lines at the same ticks;
-# the lines must be identical.
+# the lines must be identical. The joiner uses another model pack, which must not matter.
 
 const DEFAULT_PORT := 9107 # override with a second argument to run several matches at once
 const LAST_TICK := 2100
@@ -40,6 +40,7 @@ func _physics_process(_delta: float) -> bool:
 		state = root.get_node("PlayerState")
 		root.get_node("MapCatalog").set_selected_map("bumpy_hills")
 		if role == "host": net.host_game(port)
+		else: _use_other_models()
 	if frame == 90 and role == "join": net.join_game("127.0.0.1", port)
 	if frame < 200: return false
 	if finished_frame >= 0:
@@ -155,6 +156,19 @@ func _script(tick: int) -> void:
 			_check("host's soldier damaged the hall", hall.health < hall.max_health, hall.health)
 			_check("food was delivered", state.get_resource(joined_id, "food") > 90, state.get_resource(joined_id, "food"))
 			_check("group attack killed the host's villager", _unit("1_villager") == null or _unit("1_villager").is_dead)
+
+
+func _use_other_models() -> void:
+	var dir := "user://model_packs/other"
+	DirAccess.make_dir_recursive_absolute(dir)
+	FileAccess.open(dir + "/other.glb", FileAccess.WRITE).store_buffer(FileAccess.get_file_as_bytes("res://src/assets/low_poly/units/horse.glb"))
+	var units := {}
+	var buildings := {}
+	for id in ["villager", "infantry", "archer", "cavalry"]: units[id] = {"model": "other.glb", "scale": 0.3, "clips": {"idle": "Idle", "run": "Gallop"}}
+	for id in ["town_hall", "archery_range", "stable", "farm", "house"]: buildings[id] = {"model": "other.glb", "fill": 0.4}
+	FileAccess.open(dir + "/pack.json", FileAccess.WRITE).store_string(JSON.stringify({"name": "Other", "units": units, "buildings": buildings}))
+	root.get_node("ModelPacks").use_pack("other")
+	_check("joiner uses another model pack", root.get_node("ModelPacks").get_entry("units", "archer").get("model") == "other.glb")
 
 
 func _unit(id: String) -> Node3D:
