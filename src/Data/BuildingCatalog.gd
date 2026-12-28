@@ -10,6 +10,7 @@ const BUILDING_BARRACKS := "barracks"
 const BUILDING_BLACKSMITH := "blacksmith"
 const BUILDING_UNIVERSITY := "university"
 const BUILDING_FARM := "farm"
+const BUILDING_ARCHERY_RANGE := "archery_range"
 
 const ROLE_TOWN_HALL := "town_hall"
 const ROLE_HOUSE := "house"
@@ -18,6 +19,7 @@ const ROLE_BARRACKS := "barracks"
 const ROLE_BLACKSMITH := "blacksmith"
 const ROLE_UNIVERSITY := "university"
 const ROLE_FARM := "farm"
+const ROLE_ARCHERY_RANGE := "archery_range"
 
 const COMMON_BUILDINGS: Array[String] = [
 	BUILDING_TOWN_HALL,
@@ -25,6 +27,7 @@ const COMMON_BUILDINGS: Array[String] = [
 	BUILDING_FARM,
 	BUILDING_STONE_WALL,
 	BUILDING_BARRACKS,
+	BUILDING_ARCHERY_RANGE,
 	BUILDING_BLACKSMITH,
 	BUILDING_UNIVERSITY,
 ]
@@ -99,6 +102,21 @@ const BUILDINGS := {
 		"cost": {"wood": 30},
 		"health": 100.0,
 		"armor": 0.0,
+	},
+	BUILDING_ARCHERY_RANGE: {
+		"id": BUILDING_ARCHERY_RANGE,
+		"display_name": "Archery Range",
+		"description": "Trains archers, who shoot over walls. Strong at a distance, weak up close.",
+		"role": ROLE_ARCHERY_RANGE,
+		"size": Vector3(3.3, 3.6, 3.1),
+		"buildable_by": ["villager"],
+		"trains": ["archer"],
+		"requires_town_hall": true,
+		"needs": ROLE_BARRACKS,
+		"age": 1,
+		"cost": {"wood": 80},
+		"health": 380.0,
+		"armor": 1.0,
 	},
 	BUILDING_BLACKSMITH: {
 		"id": BUILDING_BLACKSMITH,
