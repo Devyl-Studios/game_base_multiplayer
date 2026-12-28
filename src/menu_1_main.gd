@@ -2,10 +2,12 @@ extends Control
 
 @onready var single_player_button: Button = $Button
 @onready var multiplayer_button: Button = $Button2
+@onready var settings_button: Button = $SettingsButton
 @onready var map_option: OptionButton = $MapRow/MapOption
 
 const SINGLE_PLAYER_SCENE := "res://src/SinglePlayer.tscn"
 const LOBBY_SCENE := "res://src/multiplayer_lobby.tscn"
+const SETTINGS_SCENE := "res://src/SettingsMenu.tscn"
 
 var _map_ids: Array = []
 
@@ -13,6 +15,7 @@ var _map_ids: Array = []
 func _ready() -> void:
 	single_player_button.pressed.connect(_on_single_player_pressed)
 	multiplayer_button.pressed.connect(_on_multiplayer_pressed)
+	settings_button.pressed.connect(func(): get_tree().change_scene_to_file(SETTINGS_SCENE))
 	_populate_map_options()
 	map_option.item_selected.connect(_on_map_selected)
 
