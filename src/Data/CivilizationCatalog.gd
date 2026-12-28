@@ -14,6 +14,18 @@ const UNIT_COSTS := {
 	UNIT_INFANTRY: {"food": 60, "gold": 20},
 }
 
+# What sets a kind of unit apart, whatever its civilization. For the same price, infantry beats
+# cavalry, cavalry beats archers and archers beat infantry.
+#   attack_interval: seconds between attacks   ranged: shoots arrows instead of striking
+#   bonus: extra damage by target unit type    spacing: room it takes up, in metres
+#   height: of its body, for clicking          rank: place in a formation, 0 is the front
+const DEFAULT_TRAITS := {
+	"attack_interval": 1.3, "ranged": false, "bonus": {}, "spacing": 0.95, "height": 1.8, "rank": 0,
+}
+const UNIT_TRAITS := {
+	UNIT_VILLAGER: {"rank": 2},
+}
+
 # id -> definition dictionary
 const CIVILIZATIONS := {
 	"iron_kingdom": {
@@ -108,8 +120,19 @@ func get_available_building_ids(civ_id: String) -> Array:
 	return ordered
 
 
-# Stats for a specific unit type under a civilization (dev placeholders).
+# Stats for a specific unit type under a civilization, traits included.
 func get_unit_stats(civ_id: String, unit_type: String) -> Dictionary:
+	var stats := _get_base_stats(civ_id, unit_type)
+	stats.merge(UNIT_TRAITS.get(unit_type, {}))
+	stats.merge(DEFAULT_TRAITS)
+	return stats
+
+
+func get_formation_rank(unit_type: String) -> int:
+	return int(UNIT_TRAITS.get(unit_type, {}).get("rank", DEFAULT_TRAITS["rank"]))
+
+
+func _get_base_stats(civ_id: String, unit_type: String) -> Dictionary:
 	var civ := get_civ(civ_id)
 	var civ_name := str(civ.get("name", "Kingdom"))
 	var accent: Color = civ.get("accent", Color.WHITE)

@@ -25,10 +25,15 @@ const UNIT_TYPE_INFANTRY := "infantry"
 @export var attack_range: float = 0.0
 @export var move_speed: float = DEFAULT_MOVE_SPEED
 var building_damage := 0.0 # extra attack against buildings
+var bonus_damage: Dictionary = {} # unit type -> extra attack against it
+var attack_interval := 1.3
+var is_ranged := false
+var spacing := 0.95 # room this unit takes up in a crowd
 var carry_capacity := CARRY_CAPACITY
 @export var unit_class: String = "Civilian"
 
 @onready var model: Node3D = $visuals
+@onready var collision_shape: CollisionShape3D = $CollisionShape3D
 
 # --- Path following ---
 # Waypoints come straight from the nav map and are followed on the XZ plane, so bumps
@@ -47,17 +52,15 @@ var _stuck_origin := Vector3.ZERO
 var _stuck_retries := 0
 
 # --- Crowd separation ---
-const SEPARATION_DISTANCE := 0.95
 const SEPARATION_SPEED := 2.0
 
-# --- Melee combat ---
-# A swing takes ATTACK_INTERVAL; damage lands at ATTACK_IMPACT, and only if the target is
-# still in reach with nothing solid in between at that moment.
+# --- Combat ---
+# A swing takes attack_interval; damage lands (or the arrow leaves) at ATTACK_IMPACT, and
+# only if the target is still in reach with nothing solid in between at that moment.
 const MELEE_REACH := 0.9 # added to the unit's attack_range, centre to centre
 const SETTLED_REACH := 0.2
 const REACH_GRACE := 0.4 # extra reach at impact, so a tiny step back is not a dodge
 const MAX_REACH_HEIGHT := 1.6
-const ATTACK_INTERVAL := 1.3
 const ATTACK_SWING := 0.9
 const ATTACK_IMPACT := 0.4
 # Reach from the footprint edge of a building; units cannot path closer than about 1 m.
@@ -218,7 +221,8 @@ func _separation() -> Vector3:
 			continue
 		away.y = 0.0
 		var distance := away.length()
-		if distance >= SEPARATION_DISTANCE:
+		var room: float = (spacing + other.spacing) * 0.5
+		if distance >= room:
 			continue
 		if distance < 0.01:
 			# Exactly stacked: split along a fixed axis, by name so both agree.
@@ -226,7 +230,7 @@ func _separation() -> Vector3:
 			distance = 1.0
 			push += away
 		else:
-			push += away / distance * (1.0 - distance / SEPARATION_DISTANCE)
+			push += away / distance * (1.0 - distance / room)
 	return push.limit_length(1.0) * SEPARATION_SPEED
 
 
@@ -532,9 +536,8 @@ func _update_combat(tick_delta: float) -> void:
 		if not _swing_landed and _swing_time >= ATTACK_IMPACT:
 			_swing_landed = true
 			if _is_valid_enemy(_attack_target) and _can_hit(_attack_target, REACH_GRACE):
-				var bonus := building_damage if _attack_target is StaticBody3D else 0.0
-				_attack_target.take_hit(attack_damage + bonus, self)
-		if _swing_time >= ATTACK_INTERVAL:
+				_deal_damage(_attack_target)
+		if _swing_time >= attack_interval:
 			_swing_time = -1.0
 
 	if not _is_valid_enemy(_attack_target):
@@ -568,6 +571,12 @@ func _update_combat(tick_delta: float) -> void:
 		# Buildings stay put, so one path is enough until it ends or the map changes.
 		if not is_moving() or (not _attack_target is StaticBody3D and _destination.distance_to(goal) > 0.5):
 			_move_to(goal)
+
+
+func _deal_damage(target: Node3D) -> void:
+	var is_building := target is StaticBody3D
+	var damage := attack_damage + (building_damage if is_building else float(bonus_damage.get(target.unit_type, 0.0)))
+	target.take_hit(damage, self)
 
 
 # Units are met at their centre, buildings and walls at the nearest part of their outline.
@@ -730,6 +739,22 @@ func _load_stats() -> void:
 	pierce_armor = float(stats.get("pierce_armor", pierce_armor))
 	attack_range = float(stats.get("attack_range", attack_range))
 	move_speed = float(stats.get("move_speed", DEFAULT_MOVE_SPEED))
+	attack_interval = float(stats["attack_interval"])
+	is_ranged = bool(stats["ranged"])
+	bonus_damage = stats["bonus"]
+	spacing = float(stats["spacing"])
+	_set_body_height(float(stats["height"]))
+
+
+# Same width for everyone, so all units fit the same paths.
+func _set_body_height(height: float) -> void:
+	var capsule := collision_shape.shape as CapsuleShape3D
+	if capsule == null or is_equal_approx(capsule.height, height):
+		return
+	capsule = capsule.duplicate()
+	capsule.height = height
+	collision_shape.shape = capsule
+	collision_shape.position.y = height * 0.5
 
 
 func apply_civilization(civ_id: String) -> void:
