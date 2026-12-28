@@ -307,6 +307,8 @@ func _try_complete_build() -> void:
 	model.play_once(model.CLIP_PICK, 0.8)
 	_build_target = null
 	_stop_moving()
+	if SimulationManager.is_farm(building):
+		assign_gather_task(building)
 
 
 # Sent by the GATHER command. Switching resource type drops whatever was being carried.

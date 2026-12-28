@@ -658,6 +658,8 @@ func _handle_movement(mouse_pos: Vector2) -> void:
 		_send_group_command(movers, {"type": "ATTACK", "target_id": str(building.name)})
 		return
 	var resource_node := _resolve_resource_node_from_collider(result.collider)
+	if building != null and building.is_complete and SimulationManager.is_farm(building):
+		resource_node = building
 	for unit in movers:
 		var can_work := _can_villager_build(unit, building) \
 			or (resource_node != null and str(unit.unit_type) == "villager")
