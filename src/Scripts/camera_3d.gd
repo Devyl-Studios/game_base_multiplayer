@@ -53,7 +53,7 @@ var _selection_box: Control = null
 
 # Villager foundation placement (chosen from the HUD build menu).
 var _placing_building_id: String = ""
-var _placement_ghost: MeshInstance3D = null
+var _placement_ghost: Node3D = null
 
 # Tiny Glade–style wall stroke (draw while LMB held).
 var _wall_drawing: bool = false
@@ -153,24 +153,18 @@ func _ensure_placement_ghost() -> void:
 	if def.is_empty():
 		return
 
-	_placement_ghost = MeshInstance3D.new()
 	_wall_preview_mat = StandardMaterial3D.new()
 	_wall_preview_mat.albedo_color = Color(0.4, 0.85, 0.45, 0.45)
 	_wall_preview_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_wall_preview_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	if _is_placing_wall():
+		_placement_ghost = MeshInstance3D.new()
 		_placement_ghost.material_override = _wall_preview_mat
 		_placement_ghost.visible = false
 	else:
-		var mesh_path := str(def.get("mesh_path", ""))
-		if mesh_path != "" and ResourceLoader.exists(mesh_path):
-			_placement_ghost.mesh = load(mesh_path)
-		_placement_ghost.scale = def.get("scale", Vector3.ONE)
-		var texture_path := str(def.get("texture_path", ""))
-		if texture_path != "" and ResourceLoader.exists(texture_path):
-			_wall_preview_mat.albedo_texture = load(texture_path)
-		_placement_ghost.material_override = _wall_preview_mat
+		_placement_ghost = ModelPacks.create_building(_placing_building_id, true, BuildingCatalog.get_size(_placing_building_id))
+		ModelPacks.override_material(_placement_ghost, _wall_preview_mat)
 
 	get_tree().current_scene.add_child(_placement_ghost)
 

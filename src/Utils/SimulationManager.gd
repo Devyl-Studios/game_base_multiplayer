@@ -576,7 +576,7 @@ func _apply_attack_command(cmd: Dictionary) -> void:
 
 
 # Corners and centre of a building's footprint, as ground positions.
-func _footprint_samples(building_type: String, target: Vector3) -> PackedVector3Array:
+func get_footprint_samples(building_type: String, target: Vector3) -> PackedVector3Array:
 	var rect := BuildingCatalog.get_footprint(building_type)
 	var samples := PackedVector3Array()
 	for corner in [rect.position, rect.end, Vector2(rect.position.x, rect.end.y), Vector2(rect.end.x, rect.position.y), rect.get_center()]:
@@ -589,7 +589,7 @@ func _footprint_samples(building_type: String, target: Vector3) -> PackedVector3
 # Buildings sit level on the highest corner; the skirt fills in below.
 func get_building_position(building_type: String, target: Vector3) -> Vector3:
 	var top := -INF
-	for sample in _footprint_samples(building_type, target):
+	for sample in get_footprint_samples(building_type, target):
 		top = maxf(top, sample.y)
 	return Vector3(target.x, top, target.z)
 
@@ -598,7 +598,7 @@ func get_building_position(building_type: String, target: Vector3) -> Vector3:
 func get_placement_problem(building_type: String, target: Vector3) -> String:
 	var low := INF
 	var high := -INF
-	var samples := _footprint_samples(building_type, target)
+	var samples := get_footprint_samples(building_type, target)
 	for sample in samples:
 		low = minf(low, sample.y)
 		high = maxf(high, sample.y)
@@ -612,7 +612,7 @@ func get_placement_problem(building_type: String, target: Vector3) -> String:
 	var rect := BuildingCatalog.get_footprint(building_type)
 	rect.position += Vector2(target.x, target.z)
 	for building in get_tree().get_nodes_in_group("buildings"):
-		for outline in building.get_nav_obstruction_outlines():
+		for outline in building.get_footprint_outlines():
 			var other := PackedVector2Array()
 			for point in outline:
 				other.append(Vector2(point.x, point.z))

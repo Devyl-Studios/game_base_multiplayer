@@ -2,13 +2,12 @@ extends "res://src/Buildings/structure.gd"
 
 # Foundation → completed structure. Villagers finish construction by walking into touch range.
 
-@onready var mesh_instance: MeshInstance3D = $MeshInstance3D
 @onready var collision_shape: CollisionShape3D = $CollisionShape3D
 
-var _collision_half_extents: Vector3 = Vector3.ONE
+var _half_size := Vector3.ONE
+var _visual: Node3D = null
 const APPROACH_MARGIN := 0.6
 const SKIRT_DEPTH := 2.0 # stone base below the floor, hides the gap on sloping ground
-var _skirt: MeshInstance3D = null
 
 # Upgrade being researched here, if any. Counted in ticks so every peer finishes together.
 var research_id := ""
@@ -21,7 +20,9 @@ func setup(building_id: String, peer_owner: int, as_foundation: bool = true) -> 
 	owner_id = peer_owner
 	is_complete = not as_foundation
 	_definition = BuildingCatalog.get_building(building_id)
+	_half_size = BuildingCatalog.get_size(building_id) * 0.5
 	add_to_group("buildings")
+	_build_collision()
 	_apply_visuals()
 	_start_health()
 
@@ -56,7 +57,7 @@ func get_research_progress() -> float:
 
 
 func _health_bar_position() -> Vector3:
-	return Vector3(collision_shape.position.x, collision_shape.position.y + _collision_half_extents.y + SKIRT_DEPTH * 0.5 + 0.6, collision_shape.position.z)
+	return Vector3.UP * (_half_size.y * 2.0 + 0.6)
 
 
 func get_role() -> String:
@@ -106,7 +107,7 @@ func get_touch_position() -> Vector3:
 
 
 func get_horizontal_radius() -> float:
-	return maxf(_collision_half_extents.x, _collision_half_extents.z)
+	return maxf(_half_size.x, _half_size.z)
 
 
 # Stand-off point just outside the collision shell, on the side facing the builder.
@@ -120,12 +121,10 @@ func get_approach_position(from_world_pos: Vector3, _stand_off: float = 0.0) -> 
 	return global_position + to_builder * (get_horizontal_radius() + APPROACH_MARGIN)
 
 
-# Ground footprint(s) for navigation baking: one world-space rectangle outline.
-func get_nav_obstruction_outlines() -> Array:
+# One world-space rectangle.
+func get_footprint_outlines() -> Array:
 	var center := global_position
-	if collision_shape != null:
-		center += collision_shape.position
-	var half := _collision_half_extents
+	var half := _half_size
 	return [PackedVector3Array([
 		Vector3(center.x - half.x, 0.0, center.z - half.z),
 		Vector3(center.x + half.x, 0.0, center.z - half.z),
@@ -134,65 +133,50 @@ func get_nav_obstruction_outlines() -> Array:
 	])]
 
 
-func _apply_visuals() -> void:
-	if mesh_instance == null:
-		mesh_instance = get_node_or_null("MeshInstance3D") as MeshInstance3D
-	if mesh_instance == null:
-		return
-
-	var mesh_path := str(_definition.get("mesh_path", ""))
-	if mesh_path != "" and ResourceLoader.exists(mesh_path):
-		mesh_instance.mesh = load(mesh_path)
-
-	var scale_v: Vector3 = _definition.get("scale", Vector3.ONE)
-	mesh_instance.scale = scale_v
-
-	var mat := StandardMaterial3D.new()
-	mat.roughness = 0.85
-	var texture_path := str(_definition.get("texture_path", ""))
-	if texture_path != "" and ResourceLoader.exists(texture_path):
-		mat.albedo_texture = load(texture_path)
-
-	if is_complete:
-		mat.albedo_color = _definition.get("tint", Color.WHITE)
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-	else:
-		# Ghost / foundation look until a villager touches it.
-		mat.albedo_color = Color(0.55, 0.75, 1.0, 0.45)
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	mesh_instance.material_override = mat
-	_update_collision()
-	_update_skirt()
+# What paths have to go around.
+func get_nav_obstruction_outlines() -> Array:
+	return [] if BuildingCatalog.is_walkable(building_type) else get_footprint_outlines()
 
 
-func _update_skirt() -> void:
-	if collision_shape == null:
-		return
-	if _skirt == null:
-		_skirt = MeshInstance3D.new()
-		_skirt.mesh = BoxMesh.new()
-		add_child(_skirt)
-	(_skirt.mesh as BoxMesh).size = Vector3(_collision_half_extents.x * 2.0, SKIRT_DEPTH, _collision_half_extents.z * 2.0)
-	_skirt.position = Vector3(collision_shape.position.x, 0.02 - SKIRT_DEPTH * 0.5, collision_shape.position.z)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.5, 0.47, 0.43)
-	mat.roughness = 1.0
-	_skirt.material_override = mat
-	_skirt.visible = is_complete
-
-
-func _update_collision() -> void:
-	if collision_shape == null:
-		collision_shape = get_node_or_null("CollisionShape3D") as CollisionShape3D
-	if collision_shape == null or mesh_instance == null or mesh_instance.mesh == null:
-		return
-
-	var aabb := mesh_instance.mesh.get_aabb()
-	var scaled_size := aabb.size * mesh_instance.scale
+# From the catalog, never from the model: players may be using different model packs.
+func _build_collision() -> void:
 	var box := BoxShape3D.new()
-	box.size = scaled_size + Vector3(0.0, SKIRT_DEPTH, 0.0)
+	box.size = _half_size * 2.0 + Vector3(0.0, SKIRT_DEPTH, 0.0)
 	collision_shape.shape = box
-	collision_shape.position = aabb.get_center() * mesh_instance.scale - Vector3(0.0, SKIRT_DEPTH * 0.5, 0.0)
-	_collision_half_extents = scaled_size * 0.5
+	collision_shape.position.y = _half_size.y - SKIRT_DEPTH * 0.5
+
+
+func _apply_visuals() -> void:
+	if _visual != null:
+		_visual.queue_free()
+	_visual = _create_model()
+	add_child(_visual)
+	if not is_complete: # see-through until a villager gets to it
+		var ghost := StandardMaterial3D.new()
+		ghost.albedo_color = Color(0.55, 0.75, 1.0, 0.45)
+		ghost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ghost.cull_mode = BaseMaterial3D.CULL_DISABLED
+		ModelPacks.override_material(_visual, ghost)
+	elif not BuildingCatalog.is_walkable(building_type):
+		_visual.add_child(_create_skirt())
+
+
+func refresh_model() -> void:
+	_apply_visuals()
+
+
+func _create_model() -> Node3D:
+	return ModelPacks.create_building(building_type, MultiPlayerManager.is_local_owner(self), BuildingCatalog.get_size(building_type))
+
+
+func _create_skirt() -> MeshInstance3D:
+	var box := BoxMesh.new()
+	box.size = Vector3(_half_size.x * 2.0, SKIRT_DEPTH, _half_size.z * 2.0)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.5, 0.47, 0.43)
+	material.roughness = 1.0
+	var skirt := MeshInstance3D.new()
+	skirt.mesh = box
+	skirt.position.y = 0.02 - SKIRT_DEPTH * 0.5
+	skirt.material_override = material
+	return skirt

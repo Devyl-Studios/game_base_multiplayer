@@ -26,15 +26,15 @@ const COMMON_BUILDINGS: Array[String] = [
 	BUILDING_UNIVERSITY,
 ]
 
+# size: width, height, depth in metres. It decides collision, paths and placement, so it is
+# a game rule; what a building looks like is up to the model pack (see ModelPacks).
 const BUILDINGS := {
 	BUILDING_TOWN_HALL: {
 		"id": BUILDING_TOWN_HALL,
 		"display_name": "Town Hall",
 		"description": "Civic centre. Trains new villagers and soldiers.",
 		"role": ROLE_TOWN_HALL,
-		"mesh_path": "res://src/assets/TallBuilding01.obj",
-		"texture_path": "res://src/assets/TallBuilding01.png",
-		"scale": Vector3(0.8, 0.8, 0.8),
+		"size": Vector3(3.4, 6.8, 3.9),
 		"buildable_by": ["villager"],
 		"trains": ["villager", "infantry"],
 		"cost": {"wood": 100, "stone": 50},
@@ -47,9 +47,7 @@ const BUILDINGS := {
 		"display_name": "House",
 		"description": "Housing for your people. Increases population cap.",
 		"role": ROLE_HOUSE,
-		"mesh_path": "res://src/assets/TinyBuilding01.obj",
-		"texture_path": "res://src/assets/TinyBuilding01.png",
-		"scale": Vector3(0.8, 0.8, 0.8),
+		"size": Vector3(1.9, 3.0, 2.4),
 		"buildable_by": ["villager"],
 		"population_bonus": TownState.POP_PER_HOUSE,
 		"requires_town_hall": true,
@@ -72,16 +70,12 @@ const BUILDINGS := {
 		"health_per_metre": 40.0,
 		"armor": 2.0,
 	},
-	# No models of their own yet: the two we have, resized and tinted.
 	BUILDING_BARRACKS: {
 		"id": BUILDING_BARRACKS,
 		"display_name": "Barracks",
 		"description": "Trains infantry and upgrades them. Needed for the Feudal Age.",
 		"role": ROLE_BARRACKS,
-		"mesh_path": "res://src/assets/TinyBuilding01.obj",
-		"texture_path": "res://src/assets/TinyBuilding01.png",
-		"scale": Vector3(1.1, 1.0, 1.1),
-		"tint": Color(0.95, 0.6, 0.5),
+		"size": Vector3(3.2, 3.6, 3.5),
 		"buildable_by": ["villager"],
 		"trains": ["infantry"],
 		"requires_town_hall": true,
@@ -94,10 +88,7 @@ const BUILDINGS := {
 		"display_name": "Blacksmith",
 		"description": "Improves infantry attack and armor. Needed for the Castle Age.",
 		"role": ROLE_BLACKSMITH,
-		"mesh_path": "res://src/assets/TinyBuilding01.obj",
-		"texture_path": "res://src/assets/TinyBuilding01.png",
-		"scale": Vector3(0.9, 0.9, 0.9),
-		"tint": Color(0.5, 0.5, 0.55),
+		"size": Vector3(3.0, 2.3, 2.9),
 		"buildable_by": ["villager"],
 		"requires_town_hall": true,
 		"age": 1,
@@ -110,10 +101,7 @@ const BUILDINGS := {
 		"display_name": "University",
 		"description": "Strengthens buildings and walls. Needed for the Imperial Age.",
 		"role": ROLE_UNIVERSITY,
-		"mesh_path": "res://src/assets/TallBuilding01.obj",
-		"texture_path": "res://src/assets/TallBuilding01.png",
-		"scale": Vector3(0.65, 0.6, 0.65),
-		"tint": Color(0.6, 0.75, 1.0),
+		"size": Vector3(2.7, 4.3, 3.0),
 		"buildable_by": ["villager"],
 		"requires_town_hall": true,
 		"age": 2,
@@ -150,15 +138,19 @@ func is_wall(building_id: String) -> bool:
 	return get_role(building_id) == ROLE_WALL
 
 
+func get_size(building_id: String) -> Vector3:
+	return get_building(building_id).get("size", Vector3.ONE)
+
+
+# Units walk over it: no collision with them and no detour in their paths.
+func is_walkable(building_id: String) -> bool:
+	return bool(get_building(building_id).get("walkable", false))
+
+
 # XZ rectangle the building covers, relative to where it is placed.
 func get_footprint(building_id: String) -> Rect2:
-	var def := get_building(building_id)
-	var mesh := load(str(def.get("mesh_path", ""))) as Mesh if def.has("mesh_path") else null
-	if mesh == null:
-		return Rect2(-0.5, -0.5, 1.0, 1.0)
-	var size: Vector3 = def.get("scale", Vector3.ONE)
-	var aabb := mesh.get_aabb()
-	return Rect2(aabb.position.x * size.x, aabb.position.z * size.z, aabb.size.x * size.x, aabb.size.z * size.z)
+	var size := get_size(building_id)
+	return Rect2(-size.x * 0.5, -size.z * 0.5, size.x, size.z)
 
 
 # Flat price paid when the foundation is placed.

@@ -24,6 +24,11 @@ func get_nav_obstruction_outlines() -> Array:
 	return []
 
 
+# The ground it covers, whether or not units can walk there.
+func get_footprint_outlines() -> Array:
+	return get_nav_obstruction_outlines()
+
+
 func _base_health() -> float:
 	return float(_definition.get("health", 200.0))
 
@@ -95,7 +100,7 @@ func get_closest_point(from: Vector3) -> Vector3:
 	var flat := Vector2(from.x, from.z)
 	var best := Vector2(global_position.x, global_position.z)
 	var best_distance := INF
-	for outline in get_nav_obstruction_outlines():
+	for outline in get_footprint_outlines():
 		var polygon := PackedVector2Array()
 		for point in outline:
 			polygon.append(Vector2(point.x, point.z))
