@@ -139,7 +139,7 @@ const BUILDINGS := {
 	BUILDING_BLACKSMITH: {
 		"id": BUILDING_BLACKSMITH,
 		"display_name": "Blacksmith",
-		"description": "Improves infantry attack and armor. Needed for the Castle Age.",
+		"description": "Better weapons and armor for every soldier. Needed for the Castle Age.",
 		"role": ROLE_BLACKSMITH,
 		"size": Vector3(3.0, 2.3, 2.9),
 		"buildable_by": ["villager"],
