@@ -121,13 +121,14 @@ offset_right = -192.0
 offset_bottom = -2.0
 grow_horizontal = 2
 grow_vertical = 0
-mouse_filter = 0
+mouse_filter = 2
 theme_override_constants/separation = 12
 
 [node name="SelectionPanel" type="PanelContainer" parent="BottomBar"]
-custom_minimum_size = Vector2(360, 220)
+custom_minimum_size = Vector2(560, 0)
 layout_mode = 2
-size_flags_horizontal = 3
+size_flags_horizontal = 0
+size_flags_vertical = 8
 theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
 
 [node name="Margin" type="MarginContainer" parent="BottomBar/SelectionPanel"]
@@ -241,9 +242,10 @@ theme_override_colors/font_color = Color(0.75, 0.72, 0.55, 1)
 theme_override_font_sizes/font_size = 14
 text = "Build"
 
-[node name="BuildButtons" type="HBoxContainer" parent="BottomBar/SelectionPanel/Margin/VBox/BuildMenu"]
+[node name="BuildButtons" type="HFlowContainer" parent="BottomBar/SelectionPanel/Margin/VBox/BuildMenu"]
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
 
 [node name="TrainMenu" type="VBoxContainer" parent="BottomBar/SelectionPanel/Margin/VBox"]
 visible = false

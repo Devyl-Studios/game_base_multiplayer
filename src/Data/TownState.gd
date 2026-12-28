@@ -16,13 +16,30 @@ func get_population_used(owner_id: int) -> int:
 		return 0
 	var count := 0
 	for unit in SimulationManager.units_container.get_children():
-		if "owner_id" in unit and int(unit.owner_id) == owner_id:
+		if "owner_id" in unit and int(unit.owner_id) == owner_id and not unit.is_dead:
 			count += 1
 	return count
 
 
 func can_train_unit(owner_id: int) -> bool:
 	return get_population_used(owner_id) < get_population_cap(owner_id)
+
+
+# Why this player cannot add one more unit (price aside), or "".
+func get_population_problem(owner_id: int) -> String:
+	if can_train_unit(owner_id):
+		return ""
+	return "Not enough houses (%d / %d people)" % [get_population_used(owner_id), get_population_cap(owner_id)]
+
+
+# Out of the match: nobody left, and no finished building that could train anyone.
+func is_eliminated(owner_id: int) -> bool:
+	if get_population_used(owner_id) > 0:
+		return false
+	for building in get_tree().get_nodes_in_group("buildings"):
+		if int(building.owner_id) == owner_id and building.is_complete and not BuildingCatalog.get_trainable_units(building.building_type).is_empty():
+			return false
+	return true
 
 
 func player_has_town_hall(owner_id: int) -> bool:

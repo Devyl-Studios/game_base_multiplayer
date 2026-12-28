@@ -12,13 +12,12 @@ class_name StoneWallMesher
 #   - Smooth unions (polynomial smooth-min SDF) between stones for soft mortar seams.
 #   - Soften top coping and wall ends with rounded SDF blends.
 #   - Mesh-extract (Marching Cubes / Surface Nets) or raymarch for the visual mesh.
-#   - Sample terrain height so the wall conforms to the ground instead of GROUND_Y.
 #   - Keep (or rebuild) solid collision from the SDF envelope — gameplay collision
 #     must stay continuous so units cannot walk through seams.
-# Do NOT implement SDF / brick visuals here until map height sampling exists.
 # ---------------------------------------------------------------------------
 
-const GROUND_Y := 0.5
+const GROUND_Y := 0.5 # fallback when no map has registered a height sampler
+const FOOTING_DEPTH := 0.6 # how far walls sink below the surface on uneven ground
 const DEFAULT_WIDTH := 0.55
 const DEFAULT_HEIGHT := 1.2
 const DEFAULT_SPACING := 0.35
@@ -27,6 +26,10 @@ const JITTER_XZ := 0.025
 const JITTER_Y := 0.02
 # Slight overlap so segment boxes have no gaps units can slip through.
 const COLLIDER_OVERLAP := 1.08
+
+
+# func(x, z) -> float. Set by SimulationManager when a map loads.
+static var ground_sampler: Callable = Callable()
 
 
 static func path_length(points: PackedVector3Array) -> float:
@@ -39,7 +42,13 @@ static func path_length(points: PackedVector3Array) -> float:
 
 
 static func flatten_point(p: Vector3) -> Vector3:
-	return Vector3(p.x, GROUND_Y, p.z)
+	return Vector3(p.x, ground_height(p.x, p.z), p.z)
+
+
+static func ground_height(x: float, z: float) -> float:
+	if ground_sampler.is_valid():
+		return float(ground_sampler.call(x, z))
+	return GROUND_Y
 
 
 static func normalize_points(raw_points: Array) -> PackedVector3Array:
@@ -87,7 +96,7 @@ static func resample(points: PackedVector3Array, spacing: float) -> PackedVector
 		var dist := carry
 		while dist + spacing <= seg_len:
 			dist += spacing
-			out.append(a + dir * dist)
+			out.append(flatten_point(a + dir * dist))
 		carry = seg_len - dist
 		if i == points.size() - 1:
 			var last := flatten_point(b)
@@ -122,7 +131,7 @@ static func build(
 	for i in sampled.size():
 		centroid += sampled[i]
 	centroid /= float(sampled.size())
-	centroid.y = GROUND_Y + height * 0.5
+	centroid.y += height * 0.5
 
 	for i in range(sampled.size()):
 		var p := sampled[i]
@@ -145,12 +154,14 @@ static func build(
 		var jy := _hash01(jitter_seed, i, 3) * 2.0 - 1.0
 		var jitter := side * (jx * JITTER_XZ) + Vector3(0.0, jy * JITTER_Y, 0.0) + tangent * (jz * JITTER_XZ * 0.5)
 		var center := p + jitter
-		center.y = GROUND_Y
+		center.y = p.y
 
-		var left := center - side * half_w
-		var right := center + side * half_w
-		var top_left := left + Vector3(0.0, height, 0.0)
-		var top_right := right + Vector3(0.0, height, 0.0)
+		var footing := Vector3(0.0, -FOOTING_DEPTH, 0.0)
+		var top := Vector3(0.0, height, 0.0)
+		var left := center - side * half_w + footing
+		var right := center + side * half_w + footing
+		var top_left := center - side * half_w + top
+		var top_right := center + side * half_w + top
 
 		var base := verts.size()
 		verts.append(left)
@@ -180,13 +191,13 @@ static func build(
 			var a := sampled[i - 1]
 			var b := sampled[i]
 			var mid := (a + b) * 0.5
-			mid.y = GROUND_Y + height * 0.5
+			mid.y += (height - FOOTING_DEPTH) * 0.5
 			var seg := b - a
 			seg.y = 0.0
 			var seg_len := maxf(seg.length(), 0.05)
 			var yaw := atan2(seg.x, seg.z)
 			colliders.append({
-				"size": Vector3(width, height, seg_len * COLLIDER_OVERLAP),
+				"size": Vector3(width, height + FOOTING_DEPTH, seg_len * COLLIDER_OVERLAP),
 				"position": mid,
 				"yaw": yaw,
 			})
@@ -205,8 +216,7 @@ static func build(
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 
-	path_aabb.size.y = height
-	path_aabb.position.y = GROUND_Y
+	path_aabb.size.y += height
 
 	return {
 		"mesh": mesh,

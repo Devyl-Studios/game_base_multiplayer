@@ -1,7 +1,8 @@
 extends Node
 
 # Per-player economy (AoE-style resources) and amenities (Civ6-style happiness inputs).
-# Income is a placeholder until dedicated gather / trade systems exist.
+# Stock only changes through add_resource (villager deposits) and spend (build / train
+# costs), both called from the deterministic tick so every peer stays in agreement.
 
 const RESOURCE_FOOD := "food"
 const RESOURCE_WOOD := "wood"
@@ -22,13 +23,8 @@ const STARTING_RESOURCES := {
 	RESOURCE_STONE: 150,
 }
 
-# Passive income per villager per second (gather simulation placeholder).
-const VILLAGER_INCOME_PER_SEC := {
-	RESOURCE_FOOD: 0.18,
-	RESOURCE_WOOD: 0.14,
-	RESOURCE_GOLD: 0.06,
-	RESOURCE_STONE: 0.05,
-}
+# HUD income rate = resources actually deposited over this many seconds.
+const RATE_WINDOW_SEC := 30.0
 
 const BASE_AMENITIES := 1
 const AMENITIES_PER_TOWN_HALL := 2
@@ -37,21 +33,14 @@ const POP_PER_AMENITY_REQUIRED := 2
 
 var _player_resources: Dictionary = {}
 var _initialized_peers: Dictionary = {}
-var _income_remainder: Dictionary = {}
-
-
-func _ready() -> void:
-	var timer := Timer.new()
-	timer.wait_time = 1.0
-	timer.autostart = true
-	timer.timeout.connect(_on_income_tick)
-	add_child(timer)
+# peer_id -> resource_id -> Array of [sim_seconds, amount]. Display only, never sim state.
+var _deposit_log: Dictionary = {}
 
 
 func reset_all() -> void:
 	_player_resources.clear()
 	_initialized_peers.clear()
-	_income_remainder.clear()
+	_deposit_log.clear()
 
 
 func ensure_player(peer_id: int) -> void:
@@ -59,7 +48,7 @@ func ensure_player(peer_id: int) -> void:
 		return
 	_initialized_peers[peer_id] = true
 	_player_resources[peer_id] = STARTING_RESOURCES.duplicate()
-	_income_remainder[peer_id] = {}
+	_deposit_log[peer_id] = {}
 
 
 func get_resource(peer_id: int, resource_id: String) -> int:
@@ -67,14 +56,73 @@ func get_resource(peer_id: int, resource_id: String) -> int:
 	return int(_player_resources[peer_id].get(resource_id, 0))
 
 
+func add_resource(peer_id: int, resource_id: String, amount: int) -> void:
+	if amount <= 0 or resource_id not in RESOURCE_IDS:
+		return
+	ensure_player(peer_id)
+	_player_resources[peer_id][resource_id] = get_resource(peer_id, resource_id) + amount
+	var entries: Array = _deposit_log[peer_id].get(resource_id, [])
+	entries.append([_sim_seconds(), amount])
+	_deposit_log[peer_id][resource_id] = entries
+
+
+# cost is { resource_id: amount }. An empty cost is always affordable.
+func can_afford(peer_id: int, cost: Dictionary) -> bool:
+	ensure_player(peer_id)
+	for resource_id in cost.keys():
+		if get_resource(peer_id, str(resource_id)) < int(cost[resource_id]):
+			return false
+	return true
+
+
+# Deducts the whole cost, or nothing at all when the player cannot afford it.
+func spend(peer_id: int, cost: Dictionary) -> bool:
+	if not can_afford(peer_id, cost):
+		return false
+	for resource_id in cost.keys():
+		var key := str(resource_id)
+		_player_resources[peer_id][key] = get_resource(peer_id, key) - int(cost[resource_id])
+	return true
+
+
+# "Not enough food (20 more), gold (5 more)", or "" if it can be paid.
+func format_missing(peer_id: int, cost: Dictionary) -> String:
+	var parts: Array[String] = []
+	for resource_id in RESOURCE_IDS:
+		var missing := int(cost.get(resource_id, 0)) - get_resource(peer_id, resource_id)
+		if missing > 0:
+			parts.append("%s (%d more)" % [resource_id, missing])
+	return "Not enough " + ", ".join(parts) if not parts.is_empty() else ""
+
+
+# "50 food, 20 gold" — fixed resource order so buttons read consistently.
+func format_cost(cost: Dictionary) -> String:
+	var parts: Array[String] = []
+	for resource_id in RESOURCE_IDS:
+		var amount := int(cost.get(resource_id, 0))
+		if amount > 0:
+			parts.append("%d %s" % [amount, resource_id])
+	return ", ".join(parts)
+
+
+# Match time elapsed, measured in simulation ticks rather than wall-clock time.
+func _sim_seconds() -> float:
+	return float(SimulationManager.current_tick) * SimulationManager.tick_rate
+
+
+# Average deposited per second over the last RATE_WINDOW_SEC.
 func get_resource_rate(peer_id: int, resource_id: String) -> float:
 	ensure_player(peer_id)
-	var villagers := _count_units(peer_id, CivilizationCatalog.UNIT_VILLAGER)
-	var per_villager := float(VILLAGER_INCOME_PER_SEC.get(resource_id, 0.0))
-	var rate := villagers * per_villager
-	if TownState.player_has_completed_town_hall(peer_id):
-		rate += per_villager * 0.5
-	return rate
+	var entries: Array = _deposit_log[peer_id].get(resource_id, [])
+	if entries.is_empty():
+		return 0.0
+	var cutoff := _sim_seconds() - RATE_WINDOW_SEC
+	while not entries.is_empty() and float(entries[0][0]) < cutoff:
+		entries.pop_front()
+	var total := 0
+	for entry in entries:
+		total += int(entry[1])
+	return float(total) / RATE_WINDOW_SEC
 
 
 func get_amenities_provided(peer_id: int) -> int:
@@ -129,32 +177,3 @@ func get_top_bar_snapshot(peer_id: int) -> Dictionary:
 		"amenities_balance": amenities_provided - amenities_required,
 		"happiness": get_happiness_label(peer_id),
 	}
-
-
-func _on_income_tick() -> void:
-	for peer_id in _initialized_peers.keys():
-		_apply_income(int(peer_id))
-
-
-func _apply_income(peer_id: int) -> void:
-	ensure_player(peer_id)
-	for resource_id in RESOURCE_IDS:
-		var rate := get_resource_rate(peer_id, resource_id)
-		var remainder := float(_income_remainder[peer_id].get(resource_id, 0.0)) + rate
-		var whole := int(floor(remainder))
-		if whole > 0:
-			_player_resources[peer_id][resource_id] = get_resource(peer_id, resource_id) + whole
-			remainder -= float(whole)
-		_income_remainder[peer_id][resource_id] = remainder
-
-
-func _count_units(peer_id: int, unit_type: String) -> int:
-	if SimulationManager.units_container == null:
-		return 0
-	var total := 0
-	for unit in SimulationManager.units_container.get_children():
-		if not ("owner_id" in unit) or int(unit.owner_id) != peer_id:
-			continue
-		if str(unit.unit_type) == unit_type:
-			total += 1
-	return total

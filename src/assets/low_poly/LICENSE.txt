@@ -1,0 +1,6 @@
+All models in this folder are Creative Commons Zero (CC0): free to use, credit appreciated.
+
+buildings/, nature/   KayKit Medieval Hexagon Pack 1.0, Kay Lousberg (www.kaylousberg.com)
+buildings/field_*       Made for this game, see tools/make_field_models.py
+units/Rogue_Hooded, arrow   KayKit Character Pack: Adventurers 1.0, Kay Lousberg
+units/horse.glb   Horse, Quaternius (quaternius.com, via poly.pizza/m/qvTrSG9pZF)

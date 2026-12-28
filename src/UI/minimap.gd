@@ -10,7 +10,7 @@ extends Control
 @export var terrain_color: Color = Color(0.18, 0.28, 0.16, 1.0)
 @export var border_color: Color = Color(0.75, 0.7, 0.45, 1.0)
 
-var selected_unit: Node3D = null
+var selected_units: Array[CharacterBody3D] = []
 
 
 func _draw() -> void:
@@ -23,6 +23,25 @@ func _draw() -> void:
 	# Soft concentric ring for AoE-style depth.
 	draw_arc(center, radius * 0.66, 0.0, TAU, 48, Color(0.12, 0.2, 0.1, 0.6), 1.5, true)
 	draw_arc(center, radius, 0.0, TAU, 64, border_color, 3.0, true)
+
+	# Resource nodes first so unit dots draw on top of them.
+	for resource_node in get_tree().get_nodes_in_group("resource_nodes"):
+		if not is_instance_valid(resource_node) or not (resource_node is Node3D):
+			continue
+		var res_pos := _world_to_minimap((resource_node as Node3D).global_position, center, radius)
+		if res_pos.distance_to(center) > radius - 2.0:
+			continue
+		var res_color: Color = resource_node.get_minimap_color()
+		draw_rect(Rect2(res_pos - Vector2(2, 2), Vector2(4, 4)), res_color)
+
+	# Buildings as squares in their owner's colour.
+	for building in get_tree().get_nodes_in_group("buildings"):
+		var building_pos := _world_to_minimap(building.get_touch_position(), center, radius)
+		if building_pos.distance_to(center) > radius - 2.0:
+			continue
+		var half := 2.0 if building.get_role() in [BuildingCatalog.ROLE_WALL, BuildingCatalog.ROLE_FARM] else 4.0
+		var building_color := self_color if int(building.owner_id) == _get_local_peer_id() else enemy_color
+		draw_rect(Rect2(building_pos - Vector2.ONE * half, Vector2.ONE * half * 2.0), building_color.darkened(0.25))
 
 	# Clip unit dots to the circle by only drawing ones inside the radius.
 	var local_id := _get_local_peer_id()
@@ -38,14 +57,14 @@ func _draw() -> void:
 		if "owner_id" in unit:
 			owner_id = int(unit.owner_id)
 		var color := self_color if owner_id == local_id else enemy_color
-		# Circle = villager / civilian; diamond = infantry so roles read at a glance.
+		# Circle = villager / civilian; diamond = soldier so roles read at a glance.
 		var unit_type := str(unit.get("unit_type")) if "unit_type" in unit else "villager"
-		if unit_type == "infantry":
+		if unit_type != "villager":
 			_draw_diamond(pos2, 5.0, color)
 		else:
 			draw_circle(pos2, 4.0, color)
 
-		if selected_unit == unit:
+		if unit in selected_units:
 			draw_arc(pos2, 7.0, 0.0, TAU, 24, Color.WHITE, 2.0, true)
 
 	# Camera center marker.

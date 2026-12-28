@@ -29,6 +29,14 @@ offset_right = 904.0
 offset_bottom = 486.0
 text = "multiplayer"
 
+[node name="SettingsButton" type="Button" parent="."]
+layout_mode = 0
+offset_left = 480.0
+offset_top = 400.0
+offset_right = 678.0
+offset_bottom = 481.0
+text = "settings"
+
 [node name="ColorRect" type="ColorRect" parent="."]
 layout_mode = 0
 offset_left = 374.0
