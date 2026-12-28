@@ -251,18 +251,15 @@ func get_trainable_units(building_id: String) -> Array:
 	return def.get("trains", [])
 
 
-# Resolve common + civ-unique IDs, filter by unit type and placement rules.
+# Everything this unit type could ever build, whether or not the player can place it yet
+# (see get_place_problem). A second town hall is left out: that is never possible.
 func get_buildable_for_civ(civ_id: String, unit_type: String, owner_id: int) -> Array:
-	var building_ids: Array = CivilizationCatalog.get_available_building_ids(civ_id)
 	var list: Array = []
-	for building_id in building_ids:
-		var id := str(building_id)
-		if not can_player_place(id, owner_id):
+	for building_id in CivilizationCatalog.get_available_building_ids(civ_id):
+		var def: Dictionary = get_building(str(building_id))
+		if def.is_empty() or unit_type not in def.get("buildable_by", []):
 			continue
-		var def: Dictionary = get_building(id)
-		if def.is_empty():
+		if def["role"] == ROLE_TOWN_HALL and TownState.player_has_town_hall(owner_id):
 			continue
-		var builders: Array = def.get("buildable_by", [])
-		if unit_type in builders:
-			list.append(def)
+		list.append(def)
 	return list
