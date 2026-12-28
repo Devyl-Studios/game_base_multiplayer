@@ -546,3 +546,62 @@ func _case_input(t: int) -> bool:
 			check("single click still selects one", names.call() == ["1_villager"], names.call())
 			return true
 	return false
+
+
+# Build a farm, work it, run it dry, reseed it. One farmer per farm; nobody walks around it.
+func _case_farm(t: int) -> bool:
+	var farms := func(): return sim.buildings_container.get_children().filter(func(b): return b.building_type == "farm")
+	if t == 0:
+		for r in 3: unit("raider_%d" % r).apply_damage(999.0)
+		check("no farm without a town hall", not root.get_node("BuildingCatalog").can_player_place("farm", 1))
+		place("town_hall", 1, ground(-8, -4))
+		loader.rebuild_navigation()
+		sim.spawn_local_unit("v0", 1, "villager", "iron_kingdom", ground(3, 6) + Vector3.UP * 0.1)
+		sim.spawn_local_unit("v1", 1, "villager", "iron_kingdom", ground(5, 6) + Vector3.UP * 0.1)
+	if t == 10:
+		send({"type": "PLACE_FOUNDATION", "unit_id": "v0", "building_type": "farm", "target": ground(-3, 3)})
+		send({"type": "PLACE_FOUNDATION", "unit_id": "v1", "building_type": "farm", "target": ground(-7, 3)})
+	if t == 20:
+		check("two foundations, 60 wood", farms.call().size() == 2 and state.get_resource(1, "wood") == 140, farms.call().size())
+		check("farms may not overlap", sim.get_placement_problem("farm", ground(-4, 3)) == "overlaps a building")
+	if t == 400:
+		check("built and worked without another order", farms.call().all(func(f): return f.is_complete and f.amount < 250) and unit("v0").is_gathering() and unit("v1").is_gathering())
+		send({"type": "GATHER", "unit_id": "1_villager", "node_id": str(farms.call()[0].name)})
+		var path := NavigationServer3D.map_get_path(loader.get_world_3d().navigation_map, ground(-3, 7), ground(-3, -1), true)
+		check("paths go straight across", path.size() == 2 or absf(path[1].x + 3.0) < 0.5, path.size())
+	if t == 420:
+		check("no third farmer on two farms", not unit("1_villager").is_gathering())
+		unit("v1").set_movement_target(ground(6, 6))
+		send({"type": "GATHER", "unit_id": "1_villager", "node_id": str(farms.call()[0].name)})
+	if t == 440:
+		check("sent to the free one instead", unit("1_villager")._gather_node == farms.call()[1])
+	if t == 1900:
+		check("food delivered", state.get_resource(1, "food") > 200, state.get_resource(1, "food"))
+		notes["wood"] = state.get_resource(1, "wood")
+		farms.call()[0].amount = 1
+		root.get_node("TechState").complete(1, "horse_collar")
+		check("horse collar adds to the crop", farms.call()[0].amount == 76 and farms.call()[0].max_amount == 325)
+		farms.call()[0].amount = 1
+	if t == 3200:
+		check("reseeded for wood", state.get_resource(1, "wood") == notes.wood - 30 and farms.call()[0].amount > 250, [state.get_resource(1, "wood"), farms.call()[0].amount])
+		check("same farmer still on it", unit("v0")._gather_node == farms.call()[0])
+		state.spend(1, {"wood": state.get_resource(1, "wood")})
+		farms.call()[0].amount = 1
+	if t == 4500:
+		check("fallow without wood, farmer stops", farms.call()[0].is_depleted() and not unit("v0").is_gathering())
+		state.add_resource(1, "wood", 40)
+		send({"type": "GATHER", "unit_id": "v0", "node_id": str(farms.call()[0].name)})
+	if t == 4510:
+		check("sending a villager reseeds it", farms.call()[0].amount == 325 and state.get_resource(1, "wood") == 10 and unit("v0").is_gathering())
+		var enemy := place("farm", -1, ground(4, -4))
+		send({"type": "GATHER", "unit_id": "v1", "node_id": str(enemy.name)})
+		notes["enemy"] = enemy
+	if t == 4530:
+		check("enemy farms are off limits", not unit("v1").is_gathering())
+		send({"type": "ATTACK", "unit_ids": ["1_infantry", "1_villager"], "target_id": str(notes.enemy.name)})
+	if t > 4530 and (not is_instance_valid(notes.enemy) or notes.enemy.is_dead) or t > 6500:
+		check("but can be destroyed", t < 6500, "%.1f s" % ((t - 4530) / 60.0))
+		return true
+	return false
+
+
