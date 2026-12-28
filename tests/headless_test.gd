@@ -3,7 +3,7 @@ extends SceneTree
 # Headless gameplay checks. Run one case at a time:
 #   godot --headless --path . --fixed-fps 60 -s tests/headless_test.gd -- <case> [map_id]
 # Cases: pathing, combat, wall, corners, slope, economy, group, input, starts, siege, defeat, upgrades,
-# farm, archer, counters, packs, menus. Exit code 1 means a check failed.
+# farm, archer, counters, packs, menus, trees. Exit code 1 means a check failed.
 
 var case := "pathing"
 var map_id := "bumpy_hills"
@@ -748,6 +748,31 @@ func _key(code: int) -> void:
 		event.pressed = pressed
 		Input.parse_input_event(event)
 	Input.flush_buffered_events()
+
+
+# Felling is only for show: the wood counts the same, and stumps are no resource.
+func _case_trees(t: int) -> bool:
+	if t == 0:
+		var trees: Array = sim.resources_container.get_children().filter(func(n): return n.kind == "tree")
+		notes.count = sim.resources_container.get_child_count()
+		notes.tree = trees[0]
+		notes.other = trees[1]
+		notes.tree.take(5)
+		check("first blows leave it standing", not notes.tree._is_felled)
+		check("wood taken", notes.tree.take(35) == 35 and notes.tree.amount == 360, notes.tree.amount)
+		check("tree comes down", notes.tree._is_felled and notes.tree._stump != null)
+		check("the others stand", not notes.other._is_felled)
+	if t == 240:
+		check("lies there as a log", notes.tree._log != null and notes.tree._visual_root.get_child_count() == 1)
+		check("stump is not among the resources", sim.resources_container.get_child_count() == notes.count)
+		notes.tree.refresh_model()
+		check("still a log after changing the model pack", notes.tree._log != null and notes.tree._stump != null)
+		notes.stump = notes.tree._stump
+		check("gives the rest of its wood", notes.tree.take(1000) == 360)
+	if t == 250:
+		check("log gone, stump left", not is_instance_valid(notes.tree) and is_instance_valid(notes.stump))
+		return true
+	return false
 
 
 # Escape menu, pop-ups for orders that fail, and no rings.
