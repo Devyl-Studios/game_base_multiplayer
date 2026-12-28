@@ -57,6 +57,7 @@ var _terrain3d: Node3D = null
 func _ready() -> void:
 	add_to_group("match_map")
 	SimulationManager.register_match_map(self)
+	GameSettings.apply_to_light($DirectionalLight3D)
 	_apply_selected_map()
 
 
