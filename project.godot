@@ -25,6 +25,7 @@ BuildingCatalog="*res://src/Data/BuildingCatalog.gd"
 TechCatalog="*res://src/Data/TechCatalog.gd"
 TechState="*res://src/Data/TechState.gd"
 MapCatalog="*res://src/Data/MapCatalog.gd"
+ModelPacks="*res://src/Data/ModelPacks.gd"
 MultiPlayerManager="*res://src/Utils/multi_player_manager.gd"
 SimulationManager="*res://src/Utils/SimulationManager.gd"
 
