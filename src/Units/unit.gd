@@ -67,6 +67,10 @@ const ATTACK_IMPACT := 0.4
 const STRUCTURE_REACH := 1.5
 const CHASE_REPATH_SEC := 0.4
 const AGGRO_RADIUS := 8.0
+const RANGED_GRACE := 1.5
+# Arrows start above head height, so they clear a wall but not a building or a ridge.
+const ARROW_ORIGIN := Vector3(0.0, 2.2, 0.0)
+const ARROW_TARGET := Vector3(0.0, 1.6, 0.0)
 const AGGRO_SCAN_SEC := 0.25
 const LEASH_RADIUS := 16.0 # self-started fights are dropped this far from the post
 const CHEST := Vector3(0.0, 1.0, 0.0)
@@ -535,7 +539,7 @@ func _update_combat(tick_delta: float) -> void:
 		_swing_time += tick_delta
 		if not _swing_landed and _swing_time >= ATTACK_IMPACT:
 			_swing_landed = true
-			if _is_valid_enemy(_attack_target) and _can_hit(_attack_target, REACH_GRACE):
+			if _is_valid_enemy(_attack_target) and _can_hit(_attack_target, RANGED_GRACE if is_ranged else REACH_GRACE):
 				_deal_damage(_attack_target)
 		if _swing_time >= attack_interval:
 			_swing_time = -1.0
@@ -576,7 +580,10 @@ func _update_combat(tick_delta: float) -> void:
 func _deal_damage(target: Node3D) -> void:
 	var is_building := target is StaticBody3D
 	var damage := attack_damage + (building_damage if is_building else float(bonus_damage.get(target.unit_type, 0.0)))
-	target.take_hit(damage, self)
+	if is_ranged:
+		SimulationManager.shoot_arrow(self, target, _target_point(target) + CHEST, damage)
+	else:
+		target.take_hit(damage, self)
 
 
 # Units are met at their centre, buildings and walls at the nearest part of their outline.
@@ -594,8 +601,19 @@ func _can_hit_structure(target: Node3D, extra_reach: float) -> bool:
 	return hit.is_empty() or hit["collider"] == target
 
 
+func _can_shoot(target: Node3D, extra_reach: float) -> bool:
+	var point := _target_point(target)
+	if _flat_distance_to(point) > attack_range + extra_reach:
+		return false
+	var query := PhysicsRayQueryParameters3D.create(global_position + ARROW_ORIGIN, point + ARROW_TARGET, SOLID_LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	return hit.is_empty() or hit["collider"] == target
+
+
 # In reach, and no wall or building between the two chests.
 func _can_hit(target: Node3D, extra_reach: float) -> bool:
+	if is_ranged:
+		return _can_shoot(target, extra_reach)
 	if target is StaticBody3D:
 		return _can_hit_structure(target, extra_reach)
 	if absf(target.global_position.y - global_position.y) > MAX_REACH_HEIGHT:
@@ -616,7 +634,7 @@ func _look_for_enemies(tick_delta: float) -> void:
 		return
 	_scan_timer = AGGRO_SCAN_SEC
 	var best: Node3D = null
-	var best_distance := AGGRO_RADIUS
+	var best_distance := maxf(AGGRO_RADIUS, attack_range + 1.0)
 	for other in get_tree().get_nodes_in_group("units"):
 		if not _is_valid_enemy(other):
 			continue
