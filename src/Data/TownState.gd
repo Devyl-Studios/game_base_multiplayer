@@ -36,8 +36,8 @@ func get_population_problem(owner_id: int) -> String:
 func is_eliminated(owner_id: int) -> bool:
 	if get_population_used(owner_id) > 0:
 		return false
-	for role in [BuildingCatalog.ROLE_TOWN_HALL, BuildingCatalog.ROLE_BARRACKS]:
-		if count_completed_buildings(owner_id, role) > 0:
+	for building in get_tree().get_nodes_in_group("buildings"):
+		if int(building.owner_id) == owner_id and building.is_complete and not BuildingCatalog.get_trainable_units(building.building_type).is_empty():
 			return false
 	return true
 
