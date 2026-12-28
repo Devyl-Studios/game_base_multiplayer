@@ -176,8 +176,8 @@ func _case_upgrades(t: int) -> bool:
 		check("loom done in 10 s", techs.has_tech(1, "loom") and unit("1_villager").max_health == 55.0 and unit("1_villager").health == 45.0, unit("1_villager").health)
 		for id in state.RESOURCE_IDS: state.add_resource(1, id, 100000)
 		var i := 0
-		for type in ["barracks", "blacksmith", "university"]:
-			notes.b[type] = place(type, 1, ground(-14.0 + i * 11.0, 10))
+		for type in ["barracks", "blacksmith", "university", "archery_range", "stable"]:
+			notes.b[type] = place(type, 1, ground(-14.0 + i * 7.0, 10))
 			i += 1
 		loader.rebuild_navigation()
 	if t > 660:
@@ -200,6 +200,12 @@ func _case_upgrades(t: int) -> bool:
 		check("villagers carry more", unit("1_villager").carry_capacity == 18, unit("1_villager").carry_capacity)
 		check("wood rate up 58%", is_equal_approx(techs.modify(1, "gather", "wood", 1.0), 1.584))
 		check("town hall stronger", is_equal_approx(notes.b.town_hall.max_health, 605.0) and is_equal_approx(notes.b.town_hall.health, 605.0) and notes.b.town_hall.armor == 3.0)
+		sim.spawn_local_unit("bow", 1, "archer", "iron_kingdom", ground(2, 4))
+		sim.spawn_local_unit("rider", 1, "cavalry", "iron_kingdom", ground(4, 4))
+		var bow := unit("bow")
+		var rider := unit("rider")
+		check("archers fully upgraded", [bow.unit_display_name, bow.max_health, bow.attack_damage, bow.attack_range, bow.armor, bow.pierce_armor] == ["Arbalester", 45.0, 11.0, 11.0, 3.0, 4.0] and is_equal_approx(bow.attack_interval, 1.36), [bow.max_health, bow.attack_damage, bow.attack_range, bow.armor, bow.pierce_armor, bow.attack_interval])
+		check("cavalry fully upgraded", [rider.unit_display_name, rider.max_health, rider.attack_damage, rider.armor, rider.pierce_armor] == ["Paladin", 160.0, 18.0, 5.0, 7.0] and is_equal_approx(rider.move_speed, 7.92), [rider.max_health, rider.attack_damage, rider.armor, rider.pierce_armor, rider.move_speed])
 		check("supplies cut the price", techs.get_unit_cost(1, "iron_kingdom", "infantry") == {"food": 45, "gold": 20}, techs.get_unit_cost(1, "iron_kingdom", "infantry"))
 		check("other side unaffected", techs.modify(-1, "infantry", "attack_damage", 8.0) == 8.0)
 		sim.spawn_local_unit("new", 1, "infantry", "iron_kingdom", ground(0, 4))
