@@ -488,9 +488,12 @@ func _start_attack(target: Node3D, ordered: bool) -> void:
 	_chase_timer = 0.0
 
 
+# A blow not yet struck is called off. After one, the wait for the next still runs, so
+# stepping away and back never makes a unit attack faster.
 func _clear_attack() -> void:
 	_attack_target = null
-	_swing_time = -1.0
+	if not _swing_landed:
+		_swing_time = -1.0
 
 
 func _update_combat(tick_delta: float) -> void:
