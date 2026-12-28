@@ -33,6 +33,7 @@ extends Control
 const PLURAL_NAMES := {"villager": "villagers", "archer": "archers"} # the others stay as they are
 const PAUSE_MENU_SCRIPT := preload("res://src/UI/pause_menu.gd")
 const NOTICES_SCRIPT := preload("res://src/UI/notices.gd")
+const UNAVAILABLE := Color(1.0, 1.0, 1.0, 0.4)
 const MATCH_RESULT_SCRIPT := preload("res://src/UI/match_result.gd")
 
 var _notices: VBoxContainer = null
@@ -123,7 +124,8 @@ func _create_research_menu() -> void:
 # Menus depend on more than the selection: finished buildings, upgrades and ages.
 func _get_menu_state() -> Array:
 	var local_id := MultiPlayerManager.get_local_peer_id()
-	var state := [TechState.get_count(local_id), TownState.player_has_town_hall(local_id), TownState.player_has_completed_town_hall(local_id)]
+	var state := [TechState.get_count(local_id), TownState.player_has_town_hall(local_id), TownState.player_has_completed_town_hall(local_id),
+		TownState.count_completed_buildings(local_id, BuildingCatalog.ROLE_BARRACKS)]
 	if is_instance_valid(_selected_building) and "is_complete" in _selected_building:
 		state.append_array([_selected_building.is_complete, _selected_building.get("research_id")])
 	return state
@@ -214,7 +216,7 @@ func _refresh_top_bar() -> void:
 	top_happiness_label.text = happiness
 	top_happiness_label.add_theme_color_override("font_color", _happiness_color(happiness))
 
-	_refresh_train_button_states(owner_id)
+	_refresh_button_states()
 
 
 func _format_resource_line(resource_name: String, amount: int, rate: float) -> String:
@@ -237,29 +239,40 @@ func _happiness_color(happiness: String) -> Color:
 			return Color(0.95, 0.4, 0.35, 1.0)
 
 
-# Grey out anything the player cannot currently pay for (or has no room to house).
-func _refresh_train_button_states(owner_id: int) -> void:
-	if train_menu.visible:
-		var can_train := TownState.can_train_unit(owner_id)
-		for child in train_buttons.get_children():
-			if child is Button:
-				child.disabled = not can_train or not _can_afford_button(child, owner_id)
-	if build_menu.visible:
-		for child in build_buttons.get_children():
-			if child is Button:
-				child.disabled = not _can_afford_button(child, owner_id)
+# Unavailable buttons look greyed out but can still be clicked: that pops up the reason.
+func _refresh_button_states() -> void:
+	for container in [train_buttons, build_buttons, _research_buttons]:
+		if not container.is_visible_in_tree():
+			continue
+		for button in container.get_children():
+			button.modulate = Color.WHITE if _get_button_problem(button) == "" else UNAVAILABLE
 
 
-	if _research_menu.visible:
-		for child in _research_buttons.get_children():
-			var problem := TechState.get_problem(owner_id, str(child.get_meta("tech_id")))
-			child.disabled = problem != "" or not _can_afford_button(child, owner_id)
-			child.tooltip_text = child.get_meta("description") + ("" if problem == "" else "\n" + problem + ".")
+# Adds a button that performs `action`, unless `get_problem` names something in the way.
+func _add_order_button(container: Control, label: String, cost: Dictionary, tooltip: String, get_problem: Callable, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = label
+	button.tooltip_text = tooltip
+	button.focus_mode = Control.FOCUS_NONE
+	button.set_meta("cost", cost)
+	button.set_meta("get_problem", get_problem)
+	button.pressed.connect(func():
+		var problem := _get_button_problem(button)
+		if problem != "":
+			notify(problem)
+		else:
+			action.call())
+	container.add_child(button)
+	button.modulate = Color.WHITE if _get_button_problem(button) == "" else UNAVAILABLE
+	return button
 
 
-func _can_afford_button(button: Button, owner_id: int) -> bool:
-	var cost: Dictionary = button.get_meta("cost", {})
-	return PlayerState.can_afford(owner_id, cost)
+# Rules first, then the price: saving up is no use while something else is missing.
+func _get_button_problem(button: Button) -> String:
+	var problem: String = button.get_meta("get_problem").call()
+	if problem != "":
+		return problem
+	return PlayerState.format_missing(MultiPlayerManager.get_local_peer_id(), button.get_meta("cost"))
 
 
 # "House\n30 wood" — name on the first line, price on the second.
@@ -398,18 +411,14 @@ func _refresh_build_menu(unit: Node3D) -> void:
 	build_menu.visible = true
 	for def in buildings:
 		var building_id := str(def.get("id", ""))
-		var button := Button.new()
 		var cost: Dictionary = def.get("cost", {})
 		var cost_text := PlayerState.format_cost(cost)
 		if def.has("cost_per_metre"):
 			cost_text = "%s per metre" % PlayerState.format_cost(def.get("cost_per_metre", {}))
-		button.text = _label_with_cost(str(def.get("display_name", building_id)), cost_text)
-		button.tooltip_text = str(def.get("description", ""))
-		button.focus_mode = Control.FOCUS_NONE
-		button.set_meta("cost", cost)
-		button.disabled = not PlayerState.can_afford(MultiPlayerManager.get_local_peer_id(), cost)
-		button.pressed.connect(_on_build_button_pressed.bind(building_id))
-		build_buttons.add_child(button)
+		_add_order_button(build_buttons, _label_with_cost(str(def.get("display_name", building_id)), cost_text),
+			cost, str(def.get("description", "")),
+			BuildingCatalog.get_place_problem.bind(building_id, MultiPlayerManager.get_local_peer_id()),
+			_on_build_button_pressed.bind(building_id))
 
 
 func _refresh_train_menu(building: Node3D) -> void:
@@ -435,13 +444,8 @@ func _refresh_train_menu(building: Node3D) -> void:
 		var stats := CivilizationCatalog.get_unit_stats(civ_id, type_id)
 		var label := str(TechState.modify(owner_id, type_id, "unit_display_name", stats.get("unit_display_name", type_id.capitalize())))
 		var cost := TechState.get_unit_cost(owner_id, civ_id, type_id)
-		var button := Button.new()
-		button.text = _label_with_cost(label, PlayerState.format_cost(cost))
-		button.focus_mode = Control.FOCUS_NONE
-		button.set_meta("cost", cost)
-		button.disabled = not TownState.can_train_unit(owner_id) or not PlayerState.can_afford(owner_id, cost)
-		button.pressed.connect(_on_train_button_pressed.bind(str(building.name), type_id))
-		train_buttons.add_child(button)
+		_add_order_button(train_buttons, _label_with_cost(label, PlayerState.format_cost(cost)), cost, "",
+			TownState.get_population_problem.bind(owner_id), _on_train_button_pressed.bind(str(building.name), type_id))
 
 
 # The next step of every upgrade this building offers, or progress on the current one.
@@ -467,16 +471,10 @@ func _refresh_research_menu(building: Node3D) -> void:
 	_research_title.text = "Upgrades"
 	for tech_id in offered:
 		var tech := TechCatalog.get_tech(tech_id)
-		var button := Button.new()
-		button.text = _label_with_cost(tech["name"], PlayerState.format_cost(tech["cost"]))
+		var button := _add_order_button(_research_buttons, _label_with_cost(tech["name"], PlayerState.format_cost(tech["cost"])),
+			tech["cost"], tech["description"], TechState.get_problem.bind(local_id, tech_id),
+			_on_research_button_pressed.bind(str(building.name), tech_id))
 		button.add_theme_font_size_override("font_size", 13)
-		button.focus_mode = Control.FOCUS_NONE
-		button.set_meta("cost", tech["cost"])
-		button.set_meta("tech_id", tech_id)
-		button.set_meta("description", tech["description"])
-		button.pressed.connect(_on_research_button_pressed.bind(str(building.name), tech_id))
-		_research_buttons.add_child(button)
-	_refresh_train_button_states(local_id)
 
 
 func _on_research_button_pressed(building_id: String, tech_id: String) -> void:
