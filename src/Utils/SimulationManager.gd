@@ -22,6 +22,7 @@ var buildings_container: Node3D = null
 var resources_container: Node3D = null
 
 const BUILDING_SCENE := preload("res://src/Buildings/Building.tscn")
+const FARM_SCENE := preload("res://src/Buildings/Farm.tscn")
 const WALL_SCENE := preload("res://src/Buildings/WallPath.tscn")
 const UNIT_SCENE := preload("res://src/Units/Unit.tscn")
 const SPAWN_CLEARANCE := 1.2 # metres between a building's edge and the first ring of new units
@@ -556,7 +557,8 @@ func _apply_place_foundation(cmd: Dictionary) -> void:
 
 # Adds a building on this machine. As with units, every peer makes the same call.
 func spawn_building(building_name: String, building_type: String, owner_peer: int, target: Vector3, as_foundation: bool) -> Node3D:
-	var building: Node3D = BUILDING_SCENE.instantiate()
+	var is_farm := BuildingCatalog.get_role(building_type) == BuildingCatalog.ROLE_FARM
+	var building: Node3D = (FARM_SCENE if is_farm else BUILDING_SCENE).instantiate()
 	building.name = building_name
 	buildings_container.add_child(building)
 	building.global_position = get_building_position(building_type, target)
@@ -647,8 +649,10 @@ func get_footprint_samples(building_type: String, target: Vector3) -> PackedVect
 	return samples
 
 
-# Buildings sit level on the highest corner; the skirt fills in below.
+# Buildings sit level on the highest corner; the skirt fills in below. Fields follow the ground.
 func get_building_position(building_type: String, target: Vector3) -> Vector3:
+	if BuildingCatalog.is_walkable(building_type):
+		return Vector3(target.x, get_ground_height(target.x, target.z), target.z)
 	var top := -INF
 	for sample in get_footprint_samples(building_type, target):
 		top = maxf(top, sample.y)

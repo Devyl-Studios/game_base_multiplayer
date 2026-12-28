@@ -9,6 +9,7 @@ const BUILDING_STONE_WALL := "stone_wall"
 const BUILDING_BARRACKS := "barracks"
 const BUILDING_BLACKSMITH := "blacksmith"
 const BUILDING_UNIVERSITY := "university"
+const BUILDING_FARM := "farm"
 
 const ROLE_TOWN_HALL := "town_hall"
 const ROLE_HOUSE := "house"
@@ -16,10 +17,12 @@ const ROLE_WALL := "wall"
 const ROLE_BARRACKS := "barracks"
 const ROLE_BLACKSMITH := "blacksmith"
 const ROLE_UNIVERSITY := "university"
+const ROLE_FARM := "farm"
 
 const COMMON_BUILDINGS: Array[String] = [
 	BUILDING_TOWN_HALL,
 	BUILDING_HOUSE,
+	BUILDING_FARM,
 	BUILDING_STONE_WALL,
 	BUILDING_BARRACKS,
 	BUILDING_BLACKSMITH,
@@ -82,6 +85,20 @@ const BUILDINGS := {
 		"cost": {"wood": 70},
 		"health": 400.0,
 		"armor": 1.0,
+	},
+	BUILDING_FARM: {
+		"id": BUILDING_FARM,
+		"display_name": "Farm",
+		"description": "Endless food for one villager. Reseeds itself for wood when used up.",
+		"role": ROLE_FARM,
+		"size": Vector3(3.2, 0.4, 3.6),
+		"walkable": true,
+		"food": 250,
+		"buildable_by": ["villager"],
+		"requires_town_hall": true,
+		"cost": {"wood": 30},
+		"health": 100.0,
+		"armor": 0.0,
 	},
 	BUILDING_BLACKSMITH: {
 		"id": BUILDING_BLACKSMITH,
