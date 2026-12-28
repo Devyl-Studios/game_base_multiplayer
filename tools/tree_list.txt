@@ -1,0 +1,19 @@
+# The trees in src/assets/trees: one line each, for tools/make_trees.py. Sources: https://polyhaven.com (CC0),
+# 1k Blender files. Columns: Poly Haven id, object in the file, name in the game, height, options.
+fir_tree_01 fir_tree_01_a_LOD1 fir_a 7.5 clumps=70 trunk_tris=700 tint=0.78,1.0,0.72
+pine_tree_01 pine_tree_01_a_LOD1 pine_a 7.2 clumps=70 trunk_tris=700 tint=0.95,1.35,0.9
+tree_small_02 tree_small_02_LOD1 leafy 5.5 clumps=60 trunk_tris=1500
+island_tree_01 island_tree_01_LOD1 olive 5 clumps=60 trunk_tris=1800
+tree_stump_01 tree_stump_01 stump 0.26 solid=1 trunk_tris=600
+dead_tree_trunk dead_tree_trunk log 0.42 solid=1 trunk_tris=500
+jacaranda_tree jacaranda_tree_LOD1 jacaranda 6 clumps=80 trunk_tris=1800
+quiver_tree_01 quiver_tree_01_LOD1 quiver 3.6 clumps=16 trunk_tris=900 atlas=1024
+fir_tree_01 fir_tree_01_b_LOD1 fir_b 6.2 clumps=50 trunk_tris=700 tint=0.78,1.0,0.72
+fir_tree_01 fir_tree_01_c_LOD1 fir_c 6.4 clumps=40 trunk_tris=600 atlas=1024 tint=0.78,1.0,0.72
+pine_tree_01 pine_tree_01_b_LOD1 pine_b 5.6 clumps=50 trunk_tris=600 tint=0.95,1.35,0.9
+pine_tree_01 pine_tree_01_c_LOD1 pine_c 6.6 clumps=50 trunk_tris=600 tint=0.95,1.35,0.9
+island_tree_02 island_tree_02_LOD1 gnarled_a 3.8 clumps=55 trunk_tris=1500
+island_tree_03 island_tree_03_LOD1 gnarled_b 3.8 clumps=55 trunk_tris=1500
+fir_sapling_medium fir_sapling_medium_a_LOD1 young_fir 4.2 clumps=50 trunk_tris=500 atlas=1024 tint=0.78,1.0,0.72
+pine_sapling_medium pine_sapling_medium_a_LOD1 young_pine 4.6 clumps=50 trunk_tris=500 atlas=1024 tint=0.95,1.3,0.9
+searsia_burchellii searsia_burchellii_large_LOD1 bush 2.3 clumps=40 trunk_tris=800 atlas=1024
