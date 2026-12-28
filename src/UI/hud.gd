@@ -32,8 +32,10 @@ extends Control
 
 const PLURAL_NAMES := {"villager": "villagers", "archer": "archers"} # the others stay as they are
 const PAUSE_MENU_SCRIPT := preload("res://src/UI/pause_menu.gd")
+const NOTICES_SCRIPT := preload("res://src/UI/notices.gd")
 const MATCH_RESULT_SCRIPT := preload("res://src/UI/match_result.gd")
 
+var _notices: VBoxContainer = null
 var _civ_label: Label = null
 var _research_menu: VBoxContainer = null
 var _research_title: Label = null
@@ -60,6 +62,9 @@ func _ready() -> void:
 	add_to_group("player_hud")
 	_ensure_civ_label()
 	_create_research_menu()
+	_notices = NOTICES_SCRIPT.new()
+	add_child(_notices)
+	SimulationManager.order_failed.connect(_on_order_failed)
 	SimulationManager.match_ended.connect(_on_match_ended)
 	_show_empty_selection()
 	minimap.map_half_size = map_half_size
@@ -76,6 +81,16 @@ func _ensure_civ_label() -> void:
 	_civ_label.add_theme_color_override("font_color", Color(0.75, 0.72, 0.55, 1))
 	vbox.add_child(_civ_label)
 	vbox.move_child(_civ_label, name_row.get_index() + 1)
+
+
+# Pops up a short message for the local player.
+func notify(text: String) -> void:
+	_notices.notify(text)
+
+
+func _on_order_failed(owner_id: int, reason: String) -> void:
+	if owner_id == MultiPlayerManager.get_local_peer_id() and reason != "":
+		notify(reason)
 
 
 func open_pause_menu() -> void:
