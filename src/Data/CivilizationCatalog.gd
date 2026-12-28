@@ -7,6 +7,7 @@ const DEFAULT_CIV_ID := "iron_kingdom"
 const UNIT_VILLAGER := "villager"
 const UNIT_INFANTRY := "infantry"
 const UNIT_ARCHER := "archer"
+const UNIT_CAVALRY := "cavalry"
 const UNIT_RAIDER := "raider" # hostile camp unit, not trainable
 
 # Training price per unit type (shared by all civs for now).
@@ -14,6 +15,7 @@ const UNIT_COSTS := {
 	UNIT_VILLAGER: {"food": 50},
 	UNIT_INFANTRY: {"food": 60, "gold": 20},
 	UNIT_ARCHER: {"wood": 25, "gold": 30},
+	UNIT_CAVALRY: {"food": 70, "gold": 30},
 }
 
 # What sets a kind of unit apart, whatever its civilization. For the same price, infantry beats
@@ -26,7 +28,9 @@ const DEFAULT_TRAITS := {
 }
 const UNIT_TRAITS := {
 	UNIT_VILLAGER: {"rank": 2},
+	UNIT_INFANTRY: {"bonus": {UNIT_CAVALRY: 6.0}},
 	UNIT_ARCHER: {"ranged": true, "bonus": {UNIT_INFANTRY: 5.0}, "attack_interval": 1.6, "rank": 1},
+	UNIT_CAVALRY: {"spacing": 1.5, "height": 2.6},
 }
 
 # id -> definition dictionary
@@ -156,6 +160,8 @@ func _get_base_stats(civ_id: String, unit_type: String) -> Dictionary:
 		return _infantry_stats(civ_id, civ_name, accent)
 	if unit_type == UNIT_ARCHER:
 		return _archer_stats(civ_id, accent)
+	if unit_type == UNIT_CAVALRY:
+		return _cavalry_stats(civ_id, accent)
 	return _villager_stats(civ_id, civ_name, accent)
 
 
@@ -267,4 +273,24 @@ func _archer_stats(civ_id: String, accent: Color) -> Dictionary:
 			stats.merge({"max_health": 32.0, "move_speed": 5.4}, true)
 		"verdant_concord":
 			stats.merge({"max_health": 40.0, "move_speed": 4.5}, true)
+	return stats
+
+
+func _cavalry_stats(civ_id: String, accent: Color) -> Dictionary:
+	var stats := {
+		"unit_display_name": "Scout Cavalry",
+		"unit_class": "Cavalry",
+		"max_health": 75.0,
+		"attack_damage": 7.0,
+		"armor": 1.0,
+		"pierce_armor": 2.0,
+		"attack_range": 1.0,
+		"move_speed": 7.2,
+		"accent": accent,
+	}
+	match civ_id:
+		"sunward_clans":
+			stats.merge({"max_health": 68.0, "move_speed": 7.8}, true)
+		"verdant_concord":
+			stats.merge({"max_health": 82.0, "move_speed": 6.8}, true)
 	return stats
