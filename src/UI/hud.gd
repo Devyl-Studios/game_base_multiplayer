@@ -30,6 +30,7 @@ extends Control
 @onready var top_happiness_label: Label = $TopBar/Margin/HBox/HappinessLabel
 @onready var minimap: Control = $MinimapFrame/Minimap
 
+const PLURAL_NAMES := {"villager": "villagers", "archer": "archers"} # the others stay as they are
 const MATCH_RESULT_SCRIPT := preload("res://src/UI/match_result.gd")
 
 var _civ_label: Label = null
@@ -297,8 +298,7 @@ func _refresh_group_vitals() -> void:
 		max_hp += unit.max_health
 	var parts: Array[String] = []
 	for type_id in counts:
-		var plural: bool = counts[type_id] > 1 and type_id != CivilizationCatalog.UNIT_INFANTRY
-		parts.append("%d %s%s" % [counts[type_id], type_id, "s" if plural else ""])
+		parts.append("%d %s" % [counts[type_id], PLURAL_NAMES.get(type_id, type_id) if counts[type_id] > 1 else type_id])
 	unit_name_label.text = "%d units" % _selected_units.size()
 	unit_class_label.text = ", ".join(parts)
 	health_bar.max_value = max_hp
