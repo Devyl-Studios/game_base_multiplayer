@@ -633,10 +633,10 @@ func _return_to_post() -> void:
 		_move_to(_post)
 
 
-func take_hit(raw_damage: float, attacker: Node3D) -> void:
+func take_hit(raw_damage: float, attacker: Node3D, pierce := false) -> void:
 	if is_dead:
 		return
-	apply_damage(maxf(1.0, raw_damage - armor))
+	apply_damage(maxf(1.0, raw_damage - (pierce_armor if pierce else armor)))
 	if is_dead:
 		return
 	if _swing_time < 0.0 or _swing_time >= ATTACK_SWING: # never cut a swing short

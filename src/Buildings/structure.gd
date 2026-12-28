@@ -5,6 +5,7 @@ extends StaticBody3D
 
 const FOUNDATION_HEALTH := 0.2 # share of full health before construction is finished
 const COLLAPSE_SEC := 2.5
+const PIERCE_ARMOR := 8.0 # on top of armor: arrows barely scratch buildings
 const HEALTH_BAR_SCRIPT := preload("res://src/UI/health_bar_3d.gd")
 
 @export var building_type: String = ""
@@ -64,8 +65,8 @@ func _finish_health() -> void:
 	_refresh_health_bar()
 
 
-func take_hit(raw_damage: float, _attacker: Node3D) -> void:
-	apply_damage(maxf(1.0, raw_damage - armor))
+func take_hit(raw_damage: float, _attacker: Node3D, pierce := false) -> void:
+	apply_damage(maxf(1.0, raw_damage - armor - (PIERCE_ARMOR if pierce else 0.0)))
 
 
 func apply_damage(amount: float) -> void:
