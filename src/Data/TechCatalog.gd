@@ -127,6 +127,18 @@ const TECHS := {
 		"cost": {"food": 120, "gold": 80}, "time": 28.0,
 		"effects": [["archer", "attack_damage", "add", 1.0], ["archer", "attack_range", "add", 1.0]],
 		"description": "Archers +1 attack, +1 range."},
+	"padded_archer_armor": {"name": "Padded Archer Armor", "building": "blacksmith", "age": 1,
+		"cost": {"food": 40}, "time": 18.0,
+		"effects": [["archer", "armor", "add", 1.0], ["archer", "pierce_armor", "add", 1.0]],
+		"description": "Archers +1 armor, +1 pierce armor."},
+	"leather_archer_armor": {"name": "Leather Archer Armor", "building": "blacksmith", "age": 2, "after": "padded_archer_armor",
+		"cost": {"food": 60, "gold": 60}, "time": 22.0,
+		"effects": [["archer", "armor", "add", 1.0], ["archer", "pierce_armor", "add", 1.0]],
+		"description": "Archers +1 armor, +1 pierce armor."},
+	"ring_archer_armor": {"name": "Ring Archer Armor", "building": "blacksmith", "age": 3, "after": "leather_archer_armor",
+		"cost": {"food": 100, "gold": 100}, "time": 28.0,
+		"effects": [["archer", "armor", "add", 1.0], ["archer", "pierce_armor", "add", 2.0]],
+		"description": "Archers +1 armor, +2 pierce armor."},
 
 	# --- University ---
 	"masonry": {"name": "Masonry", "building": "university", "age": 2,
