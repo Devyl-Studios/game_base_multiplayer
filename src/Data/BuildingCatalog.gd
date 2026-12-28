@@ -11,6 +11,7 @@ const BUILDING_BLACKSMITH := "blacksmith"
 const BUILDING_UNIVERSITY := "university"
 const BUILDING_FARM := "farm"
 const BUILDING_ARCHERY_RANGE := "archery_range"
+const BUILDING_STABLE := "stable"
 
 const ROLE_TOWN_HALL := "town_hall"
 const ROLE_HOUSE := "house"
@@ -20,6 +21,7 @@ const ROLE_BLACKSMITH := "blacksmith"
 const ROLE_UNIVERSITY := "university"
 const ROLE_FARM := "farm"
 const ROLE_ARCHERY_RANGE := "archery_range"
+const ROLE_STABLE := "stable"
 
 const COMMON_BUILDINGS: Array[String] = [
 	BUILDING_TOWN_HALL,
@@ -28,6 +30,7 @@ const COMMON_BUILDINGS: Array[String] = [
 	BUILDING_STONE_WALL,
 	BUILDING_BARRACKS,
 	BUILDING_ARCHERY_RANGE,
+	BUILDING_STABLE,
 	BUILDING_BLACKSMITH,
 	BUILDING_UNIVERSITY,
 ]
@@ -111,6 +114,21 @@ const BUILDINGS := {
 		"size": Vector3(3.3, 3.6, 3.1),
 		"buildable_by": ["villager"],
 		"trains": ["archer"],
+		"requires_town_hall": true,
+		"needs": ROLE_BARRACKS,
+		"age": 1,
+		"cost": {"wood": 80},
+		"health": 380.0,
+		"armor": 1.0,
+	},
+	BUILDING_STABLE: {
+		"id": BUILDING_STABLE,
+		"display_name": "Stable",
+		"description": "Trains cavalry: fast, hard to shoot, beaten by infantry.",
+		"role": ROLE_STABLE,
+		"size": Vector3(4.6, 2.4, 3.2),
+		"buildable_by": ["villager"],
+		"trains": ["cavalry"],
 		"requires_town_hall": true,
 		"needs": ROLE_BARRACKS,
 		"age": 1,

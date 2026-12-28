@@ -14,7 +14,7 @@ const TECHS := {
 	# --- Town Hall: ages ---
 	"feudal_age": {"name": "Feudal Age", "building": "town_hall", "age": 0, "needs": "barracks",
 		"cost": {"food": 200}, "time": 30.0, "effects": [],
-		"description": "Unlocks the Blacksmith and Feudal upgrades."},
+		"description": "Unlocks the Blacksmith, Archery Range and Stable."},
 	"castle_age": {"name": "Castle Age", "building": "town_hall", "age": 1, "after": "feudal_age", "needs": "blacksmith",
 		"cost": {"food": 320, "gold": 80}, "time": 40.0, "effects": [],
 		"description": "Unlocks the University and Castle upgrades."},
