@@ -3,11 +3,10 @@ extends CharacterBody3D
 # Player-owned unit: movement is driven by SimulationManager's deterministic tick,
 # not _physics_process. The rigged character and its animations live in unit_model.gd.
 #
-# Units sit on physics layer 3 and only collide with layer 1 (ground, buildings, walls).
-# They push each other apart softly instead, so a crowd can never wedge itself solid.
+# Units sit on physics layer 3 so they can be clicked. Ground, buildings and walls stop them
+# through SimulationManager.resolve_step(), not through the physics engine. They push each other apart softly instead, so a crowd can never wedge itself solid.
 
 const DEFAULT_MOVE_SPEED = 5.0
-const GRAVITY = 9.8
 
 const UNIT_TYPE_VILLAGER := "villager"
 const UNIT_TYPE_INFANTRY := "infantry"
@@ -128,14 +127,10 @@ func deterministic_update(tick_delta: float):
 		_face(move_velocity, tick_delta)
 	var slide := move_velocity + _separation()
 
-	if not is_on_floor():
-		velocity.y -= GRAVITY * tick_delta
-	else:
-		velocity.y = -0.1 # small downward bias keeps is_on_floor() stable
-
-	velocity.x = slide.x
-	velocity.z = slide.z
-	move_and_slide()
+	# Not move_and_slide(): where two things touch, its result depends on how many frames the
+	# machine has drawn, and players would drift apart.
+	velocity = slide
+	global_position = SimulationManager.resolve_step(global_position, slide * tick_delta)
 	_check_stuck(tick_delta)
 
 	_try_complete_build()

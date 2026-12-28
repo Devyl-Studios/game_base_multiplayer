@@ -15,7 +15,7 @@ const TERRAIN_NAV_Y := 1.0
 # Obstructions span the full height range so they cut through hills as well as flat ground.
 const NAV_OBSTRUCTION_BOTTOM := -20.0
 const NAV_OBSTRUCTION_HEIGHT := 60.0
-# Steepest walkable ground. Units can physically stand on a little more (see unit.gd), so
+# Steepest walkable ground. Units can climb a little more (MAX_CLIMB in SimulationManager), so
 # they never get stuck on ground the path says is fine.
 const NAV_MAX_SLOPE_DEG := 40.0
 
@@ -219,6 +219,8 @@ func rebuild_navigation() -> void:
 		for outline in building.get_nav_obstruction_outlines():
 			# carve = false: the bake also keeps the agent radius clear around the footprint.
 			source.add_projected_obstruction(outline, NAV_OBSTRUCTION_BOTTOM, NAV_OBSTRUCTION_HEIGHT, false)
+
+	SimulationManager.refresh_obstacles()
 
 	var nav := NavigationMesh.new()
 	nav.agent_max_slope = NAV_MAX_SLOPE_DEG

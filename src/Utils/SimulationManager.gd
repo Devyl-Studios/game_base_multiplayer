@@ -36,7 +36,11 @@ const MATCH_CHECK_TICKS := 30
 const HOSTILE_OWNER_ID := -1 # raiders: enemies of every player
 # Most the ground may vary under a building. Its stone skirt covers the difference.
 const MAX_FOOTPRINT_SLOPE := 1.5
+const UNIT_RADIUS := 0.4
+const MAX_CLIMB := 1.19 # rise over run, 50 degrees; paths stay below 40
+const OBSTACLE_CELL := 4.0 # metres
 var match_map: Node3D = null
+var _obstacles: Dictionary = {} # Vector2i cell -> Array of outlines units must stay out of
 var _next_building_serial: int = 1
 var _next_unit_serial: int = 2
 var _waiting_for_start := false # networked match: still loading somewhere
@@ -97,6 +101,58 @@ func get_ground_height(x: float, z: float) -> float:
 	if match_map != null and is_instance_valid(match_map):
 		return match_map.get_ground_height(x, z)
 	return StoneWallMesher.GROUND_Y
+
+
+# --- Unit movement: plain arithmetic on game data, so every peer gets the same result ---
+
+# Where a unit ends up when it takes this step: outside buildings and walls, inside the map,
+# not up a cliff, and on the ground.
+func resolve_step(from: Vector3, step: Vector3) -> Vector3:
+	for attempt in [step, Vector3(step.x, 0.0, 0.0), Vector3(0.0, 0.0, step.z)]:
+		var spot := _push_out(Vector2(from.x + attempt.x, from.z + attempt.z))
+		if match_map != null and is_instance_valid(match_map):
+			var half: Vector2 = match_map.get_playable_half()
+			spot = spot.clamp(-half, half)
+		var height := get_ground_height(spot.x, spot.y)
+		var ground := get_ground_height(from.x, from.z)
+		if height - ground <= spot.distance_to(Vector2(from.x, from.z)) * MAX_CLIMB + 0.001:
+			return Vector3(spot.x, height, spot.y)
+	return Vector3(from.x, get_ground_height(from.x, from.z), from.z)
+
+
+# Called whenever paths are rebuilt, i.e. when a building or wall comes or goes.
+func refresh_obstacles() -> void:
+	_obstacles.clear()
+	for building in get_tree().get_nodes_in_group("buildings"):
+		for outline in building.get_nav_obstruction_outlines():
+			var polygon := PackedVector2Array()
+			var bounds := Rect2(outline[0].x, outline[0].z, 0.0, 0.0)
+			for point in outline:
+				polygon.append(Vector2(point.x, point.z))
+				bounds = bounds.expand(polygon[-1])
+			bounds = bounds.grow(UNIT_RADIUS)
+			var first := Vector2i((bounds.position / OBSTACLE_CELL).floor())
+			var last := Vector2i((bounds.end / OBSTACLE_CELL).floor())
+			for x in range(first.x, last.x + 1):
+				for y in range(first.y, last.y + 1):
+					_obstacles.get_or_add(Vector2i(x, y), []).append(polygon)
+
+
+func _push_out(spot: Vector2) -> Vector2:
+	for polygon in _obstacles.get(Vector2i((spot / OBSTACLE_CELL).floor()), []):
+		var nearest := spot
+		var best := INF
+		for i in polygon.size():
+			var on_edge := Geometry2D.get_closest_point_to_segment(spot, polygon[i], polygon[(i + 1) % polygon.size()])
+			var distance := on_edge.distance_squared_to(spot)
+			if distance < best:
+				best = distance
+				nearest = on_edge
+		var inside := Geometry2D.is_point_in_polygon(spot, polygon)
+		if best < 0.000001 or (not inside and best >= UNIT_RADIUS * UNIT_RADIUS):
+			continue
+		spot = nearest + (nearest - spot if inside else spot - nearest).normalized() * UNIT_RADIUS
+	return spot
 
 
 func register_resources_container(node: Node3D) -> void:
