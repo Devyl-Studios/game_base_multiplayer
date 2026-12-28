@@ -19,8 +19,9 @@ const KINDS := {
 	KIND_TREE: {
 		"display_name": "Tree",
 		"resource": "wood",
-		"amount": 400,
+		"amount": 100,
 		"radius": 0.5,
+		"click_height": 4.0,
 		"minimap_color": Color(0.2, 0.5, 0.2),
 	},
 	KIND_GOLD: {
@@ -49,6 +50,8 @@ const KINDS := {
 const CLICK_LAYER := 2 # physics layer 2 (bit value)
 const APPROACH_MARGIN := 0.1
 const MIN_VISUAL_SCALE := 0.45
+const FELL_BELOW := 0.9 # share of the wood left when a tree comes down
+const FALL_SEC := 1.3
 
 var kind: String = KIND_TREE
 var resource_type: String = "wood"
@@ -58,6 +61,9 @@ var radius: float = 0.5
 
 var _definition: Dictionary = {}
 var _visual_root: Node3D = null
+var _stump: Node3D = null # outlives this node
+var _log: Node3D = null
+var _is_felled := false
 
 
 func setup(kind_id: String) -> void:
@@ -135,11 +141,11 @@ func get_vitals() -> Dictionary:
 func _build_collision() -> void:
 	var shape := CylinderShape3D.new()
 	shape.radius = radius
-	shape.height = 2.0
+	shape.height = float(_definition.get("click_height", 2.0))
 	var collider := CollisionShape3D.new()
 	collider.name = "CollisionShape3D"
 	collider.shape = shape
-	collider.position = Vector3(0.0, 1.0, 0.0)
+	collider.position = Vector3(0.0, shape.height * 0.5, 0.0)
 	add_child(collider)
 
 
@@ -167,15 +173,23 @@ func _build_visuals() -> void:
 
 func refresh_model() -> void:
 	_visual_root.free()
+	_log = null
+	if _stump != null:
+		_stump.queue_free()
+		_stump = null
 	_build_visuals()
+	if _is_felled:
+		_show_log(_visual_root.rotation.y)
 	_update_visual_scale()
 
 
 func _build_model(entry: Dictionary) -> void:
-	var paths: Array = entry.get("models", [entry.get("model", "")])
+	var paths := _pick_group(entry.get("models", [entry.get("model", "")]))
 	var model := ModelPacks.instantiate(paths[hash(str(name) + "model") % paths.size()])
 	model.scale *= ModelPacks.number(entry, "scale", 1.0) * (0.9 + 0.2 * float(hash(str(name) + "size") % 100) / 100.0)
+	model.position.y = -ModelPacks.number(entry, "sink", 0.0)
 	_visual_root.add_child(model)
+	ModelPacks.apply_foliage(model)
 	var tint := ModelPacks.vector(entry, "tint")
 	if tint == Vector3.ZERO:
 		return
@@ -186,6 +200,69 @@ func _build_model(entry: Dictionary) -> void:
 				material = material.duplicate()
 				material.albedo_color = Color(tint.x, tint.y, tint.z)
 				mesh.set_surface_override_material(surface, material)
+
+
+# With several groups of models, each forest gets one, so that its trees belong together. Which one also depends on the map.
+func _pick_group(models: Array) -> Array:
+	if not models[0] is Array:
+		return models
+	var forest := (0 if position.x < 0.0 else 1) + (0 if position.length() < 34.0 else 1)
+	return models[(hash(MapCatalog.selected_map_id) + forest) % models.size()]
+
+
+# Purely for show: the tree topples away from whoever is chopping, then lies there as a log
+# that gets smaller. The stump stays for the rest of the match.
+func _fell() -> void:
+	_is_felled = true
+	var away := Vector3.FORWARD.rotated(Vector3.UP, _visual_root.rotation.y)
+	var nearest := 4.0
+	for unit in get_tree().get_nodes_in_group("units"):
+		var offset: Vector3 = global_position - unit.global_position
+		offset.y = 0.0
+		if offset.length() < nearest and offset.length() > 0.01:
+			nearest = offset.length()
+			away = offset.normalized()
+	var standing := _visual_root.transform.basis
+	var axis := Vector3.UP.cross(away).normalized()
+	var fall := create_tween()
+	fall.tween_method(func(angle: float): _visual_root.transform.basis = Basis(axis, angle) * standing,
+		0.0, deg_to_rad(84.0), FALL_SEC).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	fall.tween_interval(1.5)
+	fall.tween_callback(_show_log.bind(atan2(away.x, away.z)))
+	_add_stump()
+
+
+func _show_log(heading: float) -> void:
+	for child in _visual_root.get_children():
+		child.queue_free()
+	_visual_root.transform = Transform3D.IDENTITY
+	_add_stump()
+	var entry := ModelPacks.get_entry("resources", kind)
+	_log = ModelPacks.instantiate(entry.get("log", ""))
+	if _log == null:
+		return
+	# Models of logs lie along the x axis. Put one end at the stump and follow the ground.
+	var length := ModelPacks.get_bounds(_log, _log.transform).size.x
+	var forward := Vector3(sin(heading), 0.0, cos(heading))
+	var far := global_position + forward * (length + 0.5)
+	forward.y = (SimulationManager.get_ground_height(far.x, far.z) - global_position.y) / (length + 0.5)
+	forward = forward.normalized()
+	var side := forward.cross(Vector3.UP).normalized()
+	_visual_root.add_child(_log)
+	_log.transform = Transform3D(Basis(forward, side.cross(forward), side), forward * (length * 0.5 + 0.4))
+	_update_visual_scale()
+
+
+func _add_stump() -> void:
+	if _stump != null:
+		return
+	_stump = ModelPacks.instantiate(ModelPacks.get_entry("resources", kind).get("stump", ""))
+	if _stump == null:
+		return
+	# Next to the resources, not among them: those are looked up by the simulation.
+	get_parent().get_parent().add_child(_stump)
+	_stump.global_position = global_position
+	_stump.rotation.y = float(hash(str(name)) % 360) * (PI / 180.0)
 
 
 func _build_tree() -> void:
@@ -252,4 +329,10 @@ func _update_visual_scale() -> void:
 	if _visual_root == null or max_amount <= 0:
 		return
 	var ratio := float(amount) / float(max_amount)
+	if ModelPacks.get_entry("resources", kind).has("stump"):
+		if not _is_felled and ratio < FELL_BELOW:
+			_fell()
+		if _log != null:
+			_visual_root.scale = Vector3.ONE * lerpf(MIN_VISUAL_SCALE, 1.0, ratio)
+		return
 	_visual_root.scale = Vector3.ONE * lerpf(MIN_VISUAL_SCALE, 1.0, ratio)

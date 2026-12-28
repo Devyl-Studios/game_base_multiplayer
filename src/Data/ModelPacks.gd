@@ -9,6 +9,7 @@ extends Node
 const BUILT_IN_ID := "low_poly"
 const BUILT_IN := preload("res://src/Data/low_poly_pack.gd")
 const USER_DIR := "user://model_packs"
+const FOLIAGE_SHADER := preload("res://src/World/foliage.gdshader")
 const README := """MODEL PACKS
 
 Each pack is a folder in here:
@@ -64,8 +65,14 @@ BUILDINGS: town_hall, house, barracks, blacksmith, university, archery_range, st
   turn, offset [x, y, z]
 
 RESOURCES: tree, gold_vein, stone_outcrop, berry_bush
-  models       one or more files, picked per tree or rock
+  models       one or more files, picked per tree or rock. Or lists of files: each forest
+               then uses one of the lists, so that its trees belong together
   scale, tint  [red, green, blue], each 0 to 1
+  sink         how deep to put it into the ground, in metres
+  stump, log   trees only: shown once the tree has been felled. The log lies along the x
+               axis. Without a stump, trees just get smaller.
+  A material called "foliage" sways in the wind. Its vertex colours say how: red is
+  brightness, green how far it moves.
 
 PROJECTILES: arrow
   model (pointing up), scale
@@ -73,6 +80,7 @@ PROJECTILES: arrow
 
 var _pack: Dictionary = {} # active user pack, empty for the built-in look
 var _root := ""
+var _foliage: Dictionary = {} # original material -> the swaying one
 var _scenes: Dictionary = {} # path -> PackedScene, or null if it cannot be loaded
 
 
@@ -97,6 +105,7 @@ func use_pack(id: String) -> void:
 	_pack = {}
 	_root = ""
 	_scenes.clear()
+	_foliage.clear()
 	if id == BUILT_IN_ID or id == "":
 		return
 	var parsed := _read_pack(id)
@@ -183,6 +192,20 @@ func override_material(node: Node, material: Material) -> void:
 		mesh.material_override = material
 
 
+# Gives leaves their own shader: soft light and wind.
+func apply_foliage(node: Node) -> void:
+	for mesh in node.find_children("*", "MeshInstance3D", true, false):
+		for surface in mesh.mesh.get_surface_count():
+			var material := mesh.mesh.surface_get_material(surface) as BaseMaterial3D
+			if material == null or not material.resource_name.begins_with("foliage"):
+				continue
+			if not _foliage.has(material):
+				_foliage[material] = ShaderMaterial.new()
+				_foliage[material].shader = FOLIAGE_SHADER
+				_foliage[material].set_shader_parameter("albedo_texture", material.albedo_texture)
+			mesh.set_surface_override_material(surface, _foliage[material])
+
+
 func get_bounds(node: Node, to_parent: Transform3D) -> AABB:
 	var bounds := AABB()
 	if node is MeshInstance3D and node.mesh != null:
@@ -214,10 +237,21 @@ func dictionary(entry: Dictionary, key: String) -> Dictionary:
 
 
 func _entry_loads(entry: Dictionary) -> bool:
-	var paths: Variant = entry.get("models", [entry.get("model", "")])
-	if not paths is Array or paths.is_empty():
-		return false
-	return paths.all(func(path): return _load_scene(str(path)) != null)
+	var paths := _get_paths(entry)
+	return not paths.is_empty() and paths.all(func(path): return _load_scene(str(path)) != null)
+
+
+# Every model of an entry, lists of lists included. Empty if the entry makes no sense.
+func _get_paths(entry: Dictionary) -> Array:
+	var models: Variant = entry.get("models", [entry.get("model", "")])
+	if not models is Array or models.is_empty() or not models[0] is Array:
+		return models if models is Array and models.all(func(m): return m is String) else []
+	var paths: Array = []
+	for group in models:
+		if not group is Array or group.is_empty() or not group.all(func(m): return m is String):
+			return []
+		paths.append_array(group)
+	return paths
 
 
 func _load_scene(path: String) -> PackedScene:
@@ -292,8 +326,10 @@ func _read_pack(folder: String) -> Dictionary:
 			if not entry is Dictionary:
 				problem = "%s \"%s\" must be an object" % [section, id]
 				continue
-			var paths: Array = entry["models"].duplicate() if entry.get("models") is Array else [entry.get("model", "")]
-			for key in ["enemy_model", "empty_model"]:
+			var paths: Array = _get_paths(entry).duplicate()
+			if paths.is_empty():
+				problem = "%s \"%s\": \"models\" must be a list of files" % [section, id]
+			for key in ["enemy_model", "empty_model", "stump", "log"]:
 				if entry.has(key):
 					paths.append(entry[key])
 			for model in paths:

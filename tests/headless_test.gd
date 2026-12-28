@@ -3,7 +3,7 @@ extends SceneTree
 # Headless gameplay checks. Run one case at a time:
 #   godot --headless --path . --fixed-fps 60 -s tests/headless_test.gd -- <case> [map_id]
 # Cases: pathing, combat, wall, corners, slope, economy, group, input, starts, siege, defeat, upgrades,
-# farm, archer, counters, packs, menus. Exit code 1 means a check failed.
+# farm, archer, counters, packs, menus, trees, forests. Exit code 1 means a check failed.
 
 var case := "pathing"
 var map_id := "bumpy_hills"
@@ -748,6 +748,59 @@ func _key(code: int) -> void:
 		event.pressed = pressed
 		Input.parse_input_event(event)
 	Input.flush_buffered_events()
+
+
+# Forests are mirrored for fairness, leave other resources free, and every tree can be reached.
+func _case_forests(_t: int) -> bool:
+	var trees: Array = sim.resources_container.get_children().filter(func(n): return n.kind == "tree")
+	var others: Array = sim.resources_container.get_children().filter(func(n): return n.kind != "tree")
+	var flat := func(n): return Vector2(n.global_position.x, n.global_position.z)
+	check("enough trees", trees.size() >= (24 if map_id == "flat_arena" else 150), trees.size())
+	var lonely := 0
+	for i in range(0, trees.size(), 2):
+		if flat.call(trees[i]).distance_to(-flat.call(trees[i + 1])) > 0.001: lonely += 1
+	check("both halves are the same", trees.size() % 2 == 0 and lonely == 0, lonely)
+	var closest := INF
+	var crowded := INF
+	for tree in trees:
+		for other in others: closest = minf(closest, flat.call(tree).distance_to(flat.call(other)))
+		for other in trees:
+			if other != tree: crowded = minf(crowded, flat.call(tree).distance_to(flat.call(other)))
+	check("no tree on top of another resource", closest > 1.3, "%.2f m" % closest)
+	check("trees have room", crowded > 1.0, "%.2f m" % crowded)
+	var nav: RID = loader.get_world_3d().navigation_map
+	var unreachable := 0
+	for tree in trees:
+		var at: Vector3 = tree.global_position
+		var route := NavigationServer3D.map_get_path(nav, ground(0, 0), at, true)
+		if route.is_empty() or Vector2(route[-1].x - at.x, route[-1].z - at.z).length() > 1.0: unreachable += 1
+	check("every tree can be reached", unreachable == 0, unreachable)
+	return true
+
+
+# Felling is only for show: the wood counts the same, and stumps are no resource.
+func _case_trees(t: int) -> bool:
+	if t == 0:
+		var trees: Array = sim.resources_container.get_children().filter(func(n): return n.kind == "tree")
+		notes.count = sim.resources_container.get_child_count()
+		notes.tree = trees[0]
+		notes.other = trees[1]
+		notes.tree.take(5)
+		check("first blows leave it standing", not notes.tree._is_felled)
+		check("wood taken", notes.tree.take(35) == 35 and notes.tree.amount == 60, notes.tree.amount)
+		check("tree comes down", notes.tree._is_felled and notes.tree._stump != null)
+		check("the others stand", not notes.other._is_felled)
+	if t == 240:
+		check("lies there as a log", notes.tree._log != null and notes.tree._visual_root.get_child_count() == 1)
+		check("stump is not among the resources", sim.resources_container.get_child_count() == notes.count)
+		notes.tree.refresh_model()
+		check("still a log after changing the model pack", notes.tree._log != null and notes.tree._stump != null)
+		notes.stump = notes.tree._stump
+		check("gives the rest of its wood", notes.tree.take(1000) == 60)
+	if t == 250:
+		check("log gone, stump left", not is_instance_valid(notes.tree) and is_instance_valid(notes.stump))
+		return true
+	return false
 
 
 # Escape menu, pop-ups for orders that fail, and no rings.

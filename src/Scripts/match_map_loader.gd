@@ -36,7 +36,7 @@ const RESOURCE_SPREAD_FILL := 0.8
 const START_DISTANCE := 0.72
 # Half of the layout; every entry is mirrored through the origin for the other side.
 const RESOURCE_LAYOUT := {
-	"tree": [
+	"tree": [ # the first of each home forest, the rest is filled in by _get_forest_points()
 		Vector2(-0.92, -0.9), Vector2(-0.7, -0.96), Vector2(-0.96, -0.68),
 		Vector2(-0.74, -0.74), Vector2(-0.5, -0.9), Vector2(-0.94, -0.46),
 	],
@@ -44,6 +44,15 @@ const RESOURCE_LAYOUT := {
 	"gold_vein": [Vector2(0.9, -0.16), Vector2(0.72, -0.04)],
 	"stone_outcrop": [Vector2(0.28, -0.92), Vector2(0.46, -0.96)],
 }
+
+# Forests in metres: [centre x, centre z, radius], mirrored like the layout above. Those that
+# do not fit on a map are left out. The home forest scales with the map instead.
+const HOME_FOREST := Vector2(-0.84, -0.82) # in normalised map space
+const HOME_FOREST_RADIUS := 7.0
+const HOME_FOREST_MIN_RADIUS := 5.5
+const OUTER_FORESTS := [Vector3(-39.0, -12.0, 6.5), Vector3(38.5, -25.0, 6.5)]
+const TREE_SPACING := 1.9
+const FOREST_MAX_SLOPE := 0.6 # rise over run; no trees on cliffs, where nobody could reach them
 
 
 # Playable nav rectangle for the loaded map; rebuild_navigation() re-bakes from it.
@@ -108,16 +117,58 @@ func _spawn_resource_nodes(map_half: Vector2) -> void:
 
 	for kind_id in RESOURCE_LAYOUT.keys():
 		var serial := 0
-		for point in RESOURCE_LAYOUT[kind_id]:
+		var points: Array = RESOURCE_LAYOUT[kind_id].map(func(p): return p * spread)
+		if kind_id == "tree":
+			points.append_array(_get_forest_points(points, map_half))
+		for point in points:
 			for mirror in [1.0, -1.0]:
 				var node: Node3D = RESOURCE_NODE_SCRIPT.new()
 				node.name = "%s_%d" % [kind_id, serial]
 				serial += 1
 				container.add_child(node)
-				var x: float = point.x * spread.x * mirror
-				var z: float = point.y * spread.y * mirror
+				var x: float = point.x * mirror
+				var z: float = point.y * mirror
 				node.position = Vector3(x, get_ground_height(x, z), z)
 				node.setup(str(kind_id))
+
+
+# Where the trees of one half of the map go, in metres. A slightly shuffled grid with ragged
+# edges; the shuffling comes from hashes of whole numbers, so it is the same for every peer.
+func _get_forest_points(taken: Array, map_half: Vector2) -> Array:
+	var limit := map_half - Vector2.ONE * 1.5
+	var home := HOME_FOREST * _resource_spread
+	var forests := [Vector3(home.x, home.y, clampf(_resource_spread.x * 0.42, HOME_FOREST_MIN_RADIUS, HOME_FOREST_RADIUS))]
+	for forest in OUTER_FORESTS:
+		if absf(forest.x) + forest.z <= map_half.x and absf(forest.y) + forest.z <= map_half.y:
+			forests.append(forest)
+
+	var points: Array = []
+	for forest in forests:
+		var reach := ceili(forest.z / TREE_SPACING) + 1
+		for row in range(-reach, reach + 1):
+			for column in range(-reach, reach + 1):
+				var cell := Vector3i(column, row, int(forest.x))
+				var shift := Vector2(hash(cell) % 100 - 50, hash(cell + Vector3i(0, 0, 1000)) % 100 - 50) * 0.008
+				var offset := Vector2(column + 0.5 * absi(row % 2), row * 0.87) * TREE_SPACING + shift
+				var point := Vector2(forest.x, forest.y) + offset
+				if offset.length() > forest.z - float(hash(cell + Vector3i(0, 0, 2000)) % 100) * 0.018:
+					continue
+				if absf(point.x) > limit.x or absf(point.y) > limit.y:
+					continue
+				if taken.any(func(other): return other.distance_to(point) < TREE_SPACING * 0.75):
+					continue
+				if _is_steep(point) or _is_steep(-point):
+					continue
+				points.append(point)
+	return points
+
+
+func _is_steep(point: Vector2) -> bool:
+	var here := get_ground_height(point.x, point.y)
+	for step in [Vector2(1.5, 0.0), Vector2(-1.5, 0.0), Vector2(0.0, 1.5), Vector2(0.0, -1.5)]:
+		if absf(get_ground_height(point.x + step.x, point.y + step.y) - here) > 1.5 * FOREST_MAX_SLOPE:
+			return true
+	return false
 
 
 func _load_heightfield(mount: Node3D) -> void:

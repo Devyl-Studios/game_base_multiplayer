@@ -1,0 +1,4 @@
+Trees, stump and log by Poly Haven (https://polyhaven.com), released under CC0 1.0:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Simplified for this game with tools/make_trees.py; tools/tree_list.txt names the originals.
