@@ -21,6 +21,14 @@ offset_right = 449.0
 offset_bottom = 481.0
 text = "single player"
 
+[node name="LoadButton" type="Button" parent="."]
+layout_mode = 0
+offset_left = 246.0
+offset_top = 495.0
+offset_right = 449.0
+offset_bottom = 545.0
+text = "load game"
+
 [node name="Button2" type="Button" parent="."]
 layout_mode = 0
 offset_left = 709.0

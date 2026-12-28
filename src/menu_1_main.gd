@@ -1,11 +1,13 @@
 extends Control
 
 @onready var single_player_button: Button = $Button
+@onready var load_button: Button = $LoadButton
 @onready var multiplayer_button: Button = $Button2
 @onready var settings_button: Button = $SettingsButton
 @onready var map_option: OptionButton = $MapRow/MapOption
 
 const SINGLE_PLAYER_SCENE := "res://src/SinglePlayer.tscn"
+const SAVES_MENU := preload("res://src/UI/saves_menu.gd")
 const LOBBY_SCENE := "res://src/multiplayer_lobby.tscn"
 const SETTINGS_SCENE := "res://src/SettingsMenu.tscn"
 
@@ -14,6 +16,7 @@ var _map_ids: Array = []
 
 func _ready() -> void:
 	single_player_button.pressed.connect(_on_single_player_pressed)
+	load_button.pressed.connect(_on_load_pressed)
 	multiplayer_button.pressed.connect(_on_multiplayer_pressed)
 	settings_button.pressed.connect(func(): get_tree().change_scene_to_file(SETTINGS_SCENE))
 	_populate_map_options()
@@ -46,6 +49,12 @@ func _on_single_player_pressed() -> void:
 	MultiPlayerManager.prepare_single_player()
 	_on_map_selected(map_option.selected)
 	get_tree().change_scene_to_file(SINGLE_PLAYER_SCENE)
+
+
+func _on_load_pressed() -> void:
+	var menu := SAVES_MENU.new(false, false)
+	menu.picked.connect(func(path): menu.show_problem(SaveGames.continue_single_player(path)))
+	add_child(menu)
 
 
 func _on_multiplayer_pressed() -> void:

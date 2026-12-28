@@ -3,6 +3,7 @@ extends Control
 # Escape menu. Pauses a single-player match; a multiplayer match keeps running behind it.
 
 const MENU_SCENE := "res://src/Menu1_Main.tscn"
+const SAVES_MENU := preload("res://src/UI/saves_menu.gd")
 const SETTINGS_SCENE := preload("res://src/SettingsMenu.tscn")
 
 var _panel: CenterContainer = null
@@ -48,6 +49,10 @@ func _ready() -> void:
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		box.add_child(note)
 	_add_button(box, "Resume", queue_free)
+	if SaveGames.get_problem() == "":
+		_add_button(box, "Save game", _open_saves.bind(true))
+	if not SaveGames.is_multiplayer_match(): # those are continued from the lobby
+		_add_button(box, "Load game", _open_saves.bind(false))
 	_add_button(box, "Settings", _open_settings)
 	_add_button(box, "Leave match (you lose)" if online and not SimulationManager.match_over else "Main menu", _leave)
 	_add_button(box, "Quit game", func(): get_tree().quit())
@@ -68,6 +73,14 @@ func _open_settings() -> void:
 	var settings := SETTINGS_SCENE.instantiate()
 	settings.closed.connect(func(): _panel.visible = true)
 	add_child(settings)
+
+
+func _open_saves(saving: bool) -> void:
+	_panel.visible = false
+	var menu := SAVES_MENU.new(saving, SaveGames.is_multiplayer_match())
+	menu.closed.connect(func(): _panel.visible = true)
+	menu.picked.connect(func(path): menu.show_problem(SaveGames.continue_single_player(path)))
+	add_child(menu)
 
 
 func _leave() -> void:
