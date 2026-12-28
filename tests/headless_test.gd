@@ -665,3 +665,35 @@ func _case_archer(t: int) -> bool:
 	return false
 
 
+# For about the same price: infantry > cavalry > archers > infantry.
+func _case_counters(t: int) -> bool:
+	const FIGHTS := [["infantry", "cavalry"], ["cavalry", "archer"], ["archer", "infantry"]]
+	const COUNTS := [[6, 5], [5, 9], [7, 5]] # 480 / 500, 500 / 495, 385 / 400 resources
+	if t == 0:
+		for r in 3: unit("raider_%d" % r).apply_damage(999.0)
+		for id in ["1_infantry", "1_villager"]: unit(id).set_movement_target(ground(-38, 0))
+		notes = {"fight": -1, "until": 60}
+	if t < 60: return false
+	var alive := func(side): return sim.units_container.get_children().filter(func(u): return str(u.name).begins_with("f%d_%s" % [notes.fight, side]) and not u.is_dead)
+	if notes.fight >= 0:
+		var a: Array = alive.call("a")
+		var b: Array = alive.call("b")
+		if a.is_empty() or b.is_empty() or t > notes.until:
+			check("%s beat %s" % FIGHTS[notes.fight], b.is_empty() and not a.is_empty(), "%d left to %d after %.0f s" % [a.size(), b.size(), (t - notes.start) / 60.0])
+			for u in a + b: u.apply_damage(9999.0)
+			if notes.fight == 2: return true
+			notes.until = 0
+	if notes.fight < 0 or notes.until == 0:
+		notes.fight += 1
+		notes.start = t
+		notes.until = t + 3000
+		for side in 2:
+			var count: int = COUNTS[notes.fight][side]
+			for i in count:
+				sim.spawn_local_unit("f%d_%s%d" % [notes.fight, "ab"[side], i], [1, -1][side], FIGHTS[notes.fight][side], "iron_kingdom", ground((i - count * 0.5) * 1.6, [-3, -11][side]) + Vector3.UP * 0.1)
+		for side in 2:
+			for i in COUNTS[notes.fight][side]:
+				unit("f%d_%s%d" % [notes.fight, "ab"[side], i]).assign_attack_task(unit("f%d_%s%d" % [notes.fight, "ba"[side], i % COUNTS[notes.fight][1 - side]]))
+	return false
+
+
