@@ -27,7 +27,7 @@ const WALL_SCENE := preload("res://src/Buildings/WallPath.tscn")
 const UNIT_SCENE := preload("res://src/Units/Unit.tscn")
 const SPAWN_CLEARANCE := 1.2 # metres between a building's edge and the first ring of new units
 const SPAWN_SLOT_SPACING := 1.6
-const FORMATION_SPACING := 1.3 # metres between neighbours, just over their separation
+const FORMATION_SPACING := 1.37 # distance between neighbours, relative to the room they take up
 const FORMATION_WIDTH_RATIO := 1.8 # above 1 makes ranks wider than they are deep
 const COMMAND_DELAY := 5 # ticks between the host receiving a command and it taking effect
 # A client this many confirmed ticks behind runs extra ones per frame until it has caught up.
@@ -306,12 +306,13 @@ func _apply_group_command(cmd_type: String, cmd: Dictionary) -> void:
 		apply_command(single)
 
 
-# Ranks facing the direction of travel: soldiers in front, villagers behind, everyone at
+# Ranks facing the direction of travel: soldiers, then archers, then villagers, everyone at
 # the pace of the slowest.
 func _apply_group_move(cmd: Dictionary) -> void:
 	var units: Array[Node3D] = []
 	var center := Vector3.ZERO
 	var pace := INF
+	var spacing := 0.0
 	for unit_id in cmd["unit_ids"]:
 		var unit := units_container.get_node_or_null(str(unit_id)) as Node3D
 		if unit == null or unit.is_dead or unit in units:
@@ -319,6 +320,7 @@ func _apply_group_move(cmd: Dictionary) -> void:
 		units.append(unit)
 		center += unit.global_position
 		pace = minf(pace, unit.move_speed)
+		spacing = maxf(spacing, unit.spacing * FORMATION_SPACING)
 	if units.is_empty():
 		return
 	center /= float(units.size())
@@ -333,10 +335,10 @@ func _apply_group_move(cmd: Dictionary) -> void:
 	var right := Vector3(-forward.z, 0.0, forward.x)
 
 	units.sort_custom(func(a, b):
-		var a_works: bool = a.unit_type == CivilizationCatalog.UNIT_VILLAGER
-		var b_works: bool = b.unit_type == CivilizationCatalog.UNIT_VILLAGER
-		if a_works != b_works:
-			return b_works
+		var a_rank := CivilizationCatalog.get_formation_rank(a.unit_type)
+		var b_rank := CivilizationCatalog.get_formation_rank(b.unit_type)
+		if a_rank != b_rank:
+			return a_rank < b_rank
 		return str(a.name) < str(b.name))
 
 	var columns := int(ceil(sqrt(units.size() * FORMATION_WIDTH_RATIO)))
@@ -350,7 +352,7 @@ func _apply_group_move(cmd: Dictionary) -> void:
 			return a_side < b_side if a_side != b_side else str(a.name) < str(b.name))
 		for column in rank.size():
 			var offset := right * (column - (rank.size() - 1) * 0.5) - forward * (row - (rows - 1) * 0.5)
-			rank[column].set_movement_target(_formation_slot(target, offset * FORMATION_SPACING), pace)
+			rank[column].set_movement_target(_formation_slot(target, offset * spacing), pace)
 
 
 # A slot can land in a building or across a wall or ridge. Pull it in towards the click
