@@ -91,9 +91,41 @@ func _script(tick: int) -> void:
 			print("join: %s" % ("FAILED" if failed else "PASS"))
 			quit(1 if failed else 0)
 		return
+	if tick == 1100: # same tick on both sides: a second base, ready to train from
+		for peer in [1, joined_id]:
+			for id in state.RESOURCE_IDS: state.add_resource(peer, id, 2000)
+			root.get_node("TechState").complete(peer, "feudal_age")
+			var side := -1.0 if peer == 1 else 1.0
+			var x := 0.0
+			for type in ["town_hall", "archery_range", "stable", "house", "house"]:
+				if type != "town_hall" or peer == 1:
+					sim.spawn_building("extra_%d_%d" % [peer, x], type, peer, Vector3(-14 + x, 0, side * 22), false)
+				x += 6.0
+		current_scene.rebuild_navigation()
+	if tick == 1130:
+		var me := 1 if role == "host" else joined_id
+		for i in 2:
+			_send({"type": "TRAIN_UNIT", "building_id": "extra_%d_6" % me, "unit_type": "archer", "owner_id": me})
+			_send({"type": "TRAIN_UNIT", "building_id": "extra_%d_12" % me, "unit_type": "cavalry", "owner_id": me})
+		if role == "join":
+			var workers: Array = _own().filter(func(u): return u.unit_type == "villager")
+			_send({"type": "PLACE_FOUNDATION", "unit_id": str(workers[0].name), "building_type": "farm", "target": Vector3(-9, 0, 17)})
+			_send({"type": "RESEARCH", "building_id": "extra_%d_12" % me, "tech_id": "bloodlines", "owner_id": me})
+	if tick == 1180:
+		var me := 1 if role == "host" else joined_id
+		var army: Array = sim.units_container.get_children().filter(func(u): return u.owner_id == me and u.unit_type in ["archer", "cavalry"] and not u.is_dead)
+		_check("archers and cavalry trained", army.size() == 4, army.size())
+		_send({"type": "MOVE", "unit_ids": army.map(func(u): return str(u.name)), "target": Vector3(8, 0, 0)})
+	if tick == 1900:
+		var shot: Array = sim.units_container.get_children().filter(func(u): return u.unit_type in ["archer", "cavalry"] and (u.is_dead or u.health < u.max_health))
+		_check("the armies fought", shot.size() > 0 or sim.units_container.get_children().filter(func(u): return u.unit_type == "archer").size() < 4, shot.size())
+		var farms: Array = sim.buildings_container.get_children().filter(func(b): return b.building_type == "farm")
+		_check("farm built and worked", farms.size() == 1 and farms[0].is_complete and farms[0].amount < 250, farms[0].amount if farms.size() > 0 else "none")
 	if tick == 1950: # settle the match the same way on both sides
 		for unit in sim.units_container.get_children():
 			if unit.owner_id == 1 and not unit.is_dead: unit.apply_damage(9999.0)
+		for building in sim.buildings_container.get_children():
+			if building.owner_id == 1: building.apply_damage(9999.0)
 	if tick == 2060:
 		_check("both sides see the joiner win", result.size() == 3 and result[1] == joined_id and not result[2], result)
 		var title = current_scene.get_node("PlayerHud/MatchResult").find_child("Title", true, false).text
@@ -210,6 +242,8 @@ func _report(tick: int) -> void:
 		parts.append("%s hp=%d (%.5f, %.5f)" % [str(unit.name).replace(str(joined_id), "P2"), unit.health, unit.global_position.x, unit.global_position.z])
 	for building in sim.buildings_container.get_children():
 		parts.append("%s hp=%.3f research=%s/%d" % [building.building_type, building.health, building.research_id, building.research_ticks_left])
+	parts.append("arrows=%d" % sim._arrows.size())
+	parts.append("farm=%s" % str(sim.buildings_container.get_children().filter(func(b): return b.building_type == "farm").map(func(b): return b.amount)))
 	parts.sort()
 	for peer in [1, joined_id]:
 		parts.append("res=%s" % str(state.RESOURCE_IDS.map(func(r): return state.get_resource(peer, r))))
