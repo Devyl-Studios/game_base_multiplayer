@@ -150,6 +150,10 @@ func _build_visuals() -> void:
 	# Cosmetic variety only; derived from the name so every peer agrees.
 	_visual_root.rotation.y = float(hash(str(name)) % 360) * (PI / 180.0)
 
+	var entry := ModelPacks.get_entry("resources", kind)
+	if not entry.is_empty():
+		_build_model(entry)
+		return
 	match kind:
 		KIND_GOLD:
 			_build_rocks(Color(0.92, 0.76, 0.18), 0.35)
@@ -159,6 +163,29 @@ func _build_visuals() -> void:
 			_build_berry_bush()
 		_:
 			_build_tree()
+
+
+func refresh_model() -> void:
+	_visual_root.free()
+	_build_visuals()
+	_update_visual_scale()
+
+
+func _build_model(entry: Dictionary) -> void:
+	var paths: Array = entry.get("models", [entry.get("model", "")])
+	var model := ModelPacks.instantiate(paths[hash(str(name) + "model") % paths.size()])
+	model.scale *= ModelPacks.number(entry, "scale", 1.0) * (0.9 + 0.2 * float(hash(str(name) + "size") % 100) / 100.0)
+	_visual_root.add_child(model)
+	var tint := ModelPacks.vector(entry, "tint")
+	if tint == Vector3.ZERO:
+		return
+	for mesh in model.find_children("*", "MeshInstance3D", true, false):
+		for surface in mesh.mesh.get_surface_count():
+			var material: Material = mesh.get_active_material(surface)
+			if material is BaseMaterial3D:
+				material = material.duplicate()
+				material.albedo_color = Color(tint.x, tint.y, tint.z)
+				mesh.set_surface_override_material(surface, material)
 
 
 func _build_tree() -> void:
