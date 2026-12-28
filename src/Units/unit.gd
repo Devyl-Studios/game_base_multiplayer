@@ -101,6 +101,8 @@ const DEPOSIT_TOUCH_DISTANCE := 1.5 # metres from drop-off edge to deposit
 const ARRIVAL_SLACK := 3.0
 const GATHER_RETARGET_RADIUS := 14.0 # look this far for a replacement when a node runs out
 const DROPOFF_RETRY_SEC := 1.0
+const FARM_MOVE_SEC := 5.0 # a farmer works one spot this long, then strolls to the next
+const FARM_WALK_SPEED := 1.3
 
 var _gather_state: int = GatherState.NONE
 var _gather_node: Node3D = null
@@ -109,6 +111,9 @@ var _gather_node_position: Vector3 = Vector3.ZERO
 var _gather_progress: float = 0.0
 var _dropoff_target: Node3D = null
 var _dropoff_wait: float = 0.0
+var _on_farm := false # whether _gather_node is a farm; stays valid after the farm is gone
+var _farm_timer := 0.0
+var _farm_step := 0
 var _carry_type: String = ""
 var _carry_amount: int = 0
 
@@ -312,7 +317,7 @@ func assign_gather_task(node: Node3D) -> void:
 	_clear_attack()
 	_build_target = null
 	_dropoff_target = null
-	_gather_node = node
+	_set_gather_node(node)
 	_gather_resource = str(node.resource_type)
 	_gather_node_position = node.global_position
 	_gather_progress = 0.0
@@ -324,6 +329,13 @@ func assign_gather_task(node: Node3D) -> void:
 		_begin_return_to_dropoff()
 	else:
 		_walk_to_gather_node()
+
+
+func _set_gather_node(node: Node3D) -> void:
+	_gather_node = node
+	_on_farm = node.has_method("claim")
+	if _on_farm:
+		node.claim(self)
 
 
 func is_gathering() -> bool:
@@ -369,10 +381,13 @@ func _begin_return_to_dropoff() -> void:
 # The assigned node ran out: move on to a nearby node of the same resource, otherwise
 # bank what is being carried and stop.
 func _retarget_or_finish() -> void:
-	var replacement := SimulationManager.find_nearest_resource_node(
-		_gather_node_position, _gather_resource, GATHER_RETARGET_RADIUS)
+	var replacement: Node3D = null
+	if not _on_farm:
+		replacement = SimulationManager.find_nearest_resource_node(_gather_node_position, _gather_resource, GATHER_RETARGET_RADIUS)
+	if replacement == null and _gather_resource == "food": # farms are where food ends up coming from
+		replacement = SimulationManager.find_nearest_farm(self, _gather_node_position, GATHER_RETARGET_RADIUS)
 	if replacement != null:
-		_gather_node = replacement
+		_set_gather_node(replacement)
 		_gather_progress = 0.0
 		if _carry_amount >= carry_capacity:
 			_begin_return_to_dropoff()
@@ -407,6 +422,8 @@ func _update_gather(tick_delta: float) -> void:
 			if not _is_harvestable(_gather_node):
 				_retarget_or_finish()
 				return
+			if _on_farm:
+				_stroll_over_farm(tick_delta)
 			var rate: float = TechState.modify(owner_id, "gather", _gather_resource, float(GATHER_RATE_PER_SEC.get(_gather_resource, 0.5)))
 			_gather_progress += rate * tick_delta
 			var whole := int(_gather_progress)
@@ -439,6 +456,16 @@ func _update_gather(tick_delta: float) -> void:
 			_dropoff_wait += tick_delta
 			if _dropoff_wait >= DROPOFF_RETRY_SEC:
 				_begin_return_to_dropoff()
+
+
+func _stroll_over_farm(tick_delta: float) -> void:
+	_farm_timer -= tick_delta
+	if _farm_timer > 0.0:
+		return
+	_farm_timer = FARM_MOVE_SEC
+	_farm_step += 1
+	_move_to(_gather_node.get_work_spot(_farm_step))
+	_pace = FARM_WALK_SPEED
 
 
 func _has_arrived(edge_distance: float, touch_distance: float) -> bool:

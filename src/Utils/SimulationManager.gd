@@ -696,14 +696,51 @@ func _apply_gather_command(cmd: Dictionary) -> void:
 		return
 	if str(unit.unit_type) != CivilizationCatalog.UNIT_VILLAGER:
 		return
-	if resources_container == null:
+	if resources_container == null or buildings_container == null:
 		return
 
-	var node := resources_container.get_node_or_null(str(cmd.get("node_id", ""))) as Node3D
+	var node_id := str(cmd.get("node_id", ""))
+	var node := resources_container.get_node_or_null(node_id) as Node3D
+	if node == null:
+		node = _get_farm_for(unit, buildings_container.get_node_or_null(node_id))
 	if node == null or node.is_depleted():
 		return
-	if unit.has_method("assign_gather_task"):
-		unit.assign_gather_task(node)
+	unit.assign_gather_task(node)
+
+
+# The farm this villager should work when sent to `farm`: that one, reseeded if it lies
+# fallow, or a free one nearby when somebody else has it.
+func _get_farm_for(unit: Node3D, farm: Node3D) -> Node3D:
+	if farm == null or not is_farm(farm) or not farm.is_complete or int(farm.owner_id) != int(unit.owner_id):
+		return null
+	if not farm.is_free_for(unit):
+		var other := find_nearest_farm(unit, farm.global_position, unit.GATHER_RETARGET_RADIUS)
+		if other == null:
+			order_failed.emit(int(unit.owner_id), "That farm already has a farmer")
+		return other
+	if farm.is_depleted() and not farm.reseed():
+		order_failed.emit(int(unit.owner_id), "Cannot reseed the farm. " + PlayerState.format_missing(int(unit.owner_id), farm.RESEED_COST))
+	return farm
+
+
+func is_farm(building: Node) -> bool:
+	return BuildingCatalog.get_role(str(building.building_type)) == BuildingCatalog.ROLE_FARM
+
+
+# Closest farm with a crop that belongs to this villager's owner and has no farmer.
+func find_nearest_farm(unit: Node3D, from_pos: Vector3, max_distance: float) -> Node3D:
+	var best: Node3D = null
+	var best_dist := max_distance
+	for building in buildings_container.get_children():
+		if not is_farm(building) or int(building.owner_id) != int(unit.owner_id):
+			continue
+		if building.is_depleted() or not building.is_free_for(unit):
+			continue
+		var dist := _flat_distance(building.global_position, from_pos)
+		if dist < best_dist:
+			best_dist = dist
+			best = building
+	return best
 
 
 # Closest harvestable node of a resource type within max_distance of a point.
