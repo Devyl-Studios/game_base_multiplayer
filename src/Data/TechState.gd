@@ -11,6 +11,14 @@ func reset_all() -> void:
 	_researched.clear()
 
 
+func get_save() -> Dictionary:
+	return _researched.duplicate(true)
+
+
+func load_save(saved: Dictionary, owners: Dictionary) -> void:
+	_researched = SaveGames.with_new_owners(saved.duplicate(true), owners)
+
+
 func has_tech(owner_id: int, tech_id: String) -> bool:
 	return _researched.get(owner_id, {}).has(tech_id)
 

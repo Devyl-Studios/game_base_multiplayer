@@ -36,6 +36,7 @@ const COMMAND_DELAY := 5 # ticks between the host receiving a command and it tak
 const CATCH_UP_THRESHOLD := 10
 const CATCH_UP_TICKS := 4
 const MATCH_CHECK_TICKS := 30
+const ABSENT_PLAYER_ID := 2 # stands in for a player who left; real ids are 1 or very large
 const HOSTILE_OWNER_ID := -1 # raiders: enemies of every player
 # Most the ground may vary under a building. Its stone skirt covers the difference.
 const MAX_FOOTPRINT_SLOPE := 1.5
@@ -52,6 +53,9 @@ var _players: Array[int] = [] # owners still competing in this match
 var match_over := false
 var _arrows: Array[Dictionary] = [] # in flight: { ticks, target, attacker, damage }
 var _horizon := -1 # client only: last tick the host has confirmed
+var _held := false # a saved single-player match is being loaded
+var _settle_frames := 0 # ticks wait this long, so that physics knows the restored buildings
+const SETTLE_FRAMES := 2
 
 func register_units_container(node: Node3D):
 	units_container = node
@@ -105,6 +109,86 @@ func get_ground_height(x: float, z: float) -> float:
 	if match_map != null and is_instance_valid(match_map):
 		return match_map.get_ground_height(x, z)
 	return StoneWallMesher.GROUND_Y
+
+
+# --- Saved matches, see SaveGames ---
+
+func get_players() -> Array[int]:
+	return _players
+
+
+func get_save() -> Dictionary:
+	var arrows: Array = []
+	for arrow in _arrows:
+		arrows.append({"ticks": arrow["ticks"], "damage": arrow["damage"],
+			"target": get_reference(arrow["target"]), "attacker": get_reference(arrow["attacker"])})
+	return {
+		"tick": current_tick,
+		"next_building": _next_building_serial,
+		"next_unit": _next_unit_serial,
+		"players": _players.duplicate(),
+		"match_over": match_over,
+		"arrows": arrows,
+		"commands": command_buffer.duplicate(true),
+	}
+
+
+func load_save(saved: Dictionary, owners: Dictionary) -> void:
+	current_tick = int(saved["tick"])
+	_next_building_serial = int(saved["next_building"])
+	_next_unit_serial = int(saved["next_unit"])
+	match_over = bool(saved["match_over"])
+	_players.clear()
+	for id in saved["players"]:
+		_players.append(int(owners.get(id, id)))
+	_arrows.clear()
+	for arrow in saved["arrows"]:
+		_arrows.append({"ticks": int(arrow["ticks"]), "damage": float(arrow["damage"]),
+			"target": find_entity(arrow["target"]), "attacker": find_entity(arrow["attacker"])})
+	command_buffer = saved["commands"].duplicate(true)
+	for tick in command_buffer:
+		for cmd in command_buffer[tick]:
+			if cmd.has("owner_id"):
+				cmd["owner_id"] = owners.get(cmd["owner_id"], cmd["owner_id"])
+
+
+# A unit, building or resource as text: "" for none, LOST for one that is dead or used up.
+const LOST := "lost"
+
+func get_reference(node: Variant) -> String:
+	if typeof(node) == TYPE_NIL:
+		return ""
+	if not is_instance_valid(node) or node.is_queued_for_deletion() or node.get("is_dead"):
+		return LOST
+	for kind in _get_containers():
+		if node.get_parent() == _get_containers()[kind]:
+			return "%s/%s" % [kind, node.name]
+	return LOST
+
+
+func find_entity(reference: String) -> Node3D:
+	var container: Node = _get_containers().get(reference.get_slice("/", 0))
+	return container.get_node_or_null(reference.get_slice("/", 1)) as Node3D if container != null else null
+
+
+func _get_containers() -> Dictionary:
+	return {"unit": units_container, "building": buildings_container, "resource": resources_container}
+
+
+# The rest of its state follows with unit.load_save(), once everybody is there.
+func restore_unit(saved: Dictionary, owner_peer: int) -> Node3D:
+	spawn_local_unit(saved["name"], owner_peer, str(saved.get("unit_type")), str(saved.get("civilization_id")), Vector3.ZERO)
+	return units_container.get_child(-1)
+
+
+func restore_building(saved: Dictionary, owner_peer: int) -> void:
+	var type := str(saved.get("building_type"))
+	var building: Node3D
+	if BuildingCatalog.is_wall(type):
+		building = spawn_wall(saved["name"], type, owner_peer, saved["points"], not saved["is_complete"])
+	else:
+		building = spawn_building(saved["name"], type, owner_peer, saved["position"], not saved["is_complete"])
+	building.load_save(saved)
 
 
 # --- Unit movement: plain arithmetic on game data, so every peer gets the same result ---
@@ -171,6 +255,8 @@ func reset_match(server_tick: int) -> void:
 	_next_unit_serial = 2
 	_arrows.clear()
 	_waiting_for_start = true
+	_held = false
+	_settle_frames = 0
 	_loaded_peers.clear()
 	_horizon = -1
 	PlayerState.reset_all()
@@ -192,7 +278,15 @@ func start_if_everyone_loaded() -> void:
 	for peer_id in multiplayer.get_peers():
 		if not _loaded_peers.has(peer_id):
 			return
-	begin_match.rpc(MultiPlayerManager.build_starting_units())
+	if SaveGames.pending.is_empty():
+		begin_match.rpc(MultiPlayerManager.build_starting_units())
+		return
+	var state := SaveGames.pending
+	SaveGames.clear_pending()
+	var peers := multiplayer.get_peers()
+	continue_match.rpc(state, SaveGames.get_owner_map(state, 1, peers[0] if not peers.is_empty() else ABSENT_PLAYER_ID))
+	if peers.is_empty(): # they left while loading
+		forfeit(ABSENT_PLAYER_ID)
 
 
 # Same units in the same order on every peer, then tick 0.
@@ -214,6 +308,40 @@ func begin_match(starting_units: Array) -> void:
 		_end_match(_players[0], true)
 
 
+# The same saved match on every peer. owners maps the player ids in it to the current ones.
+@rpc("authority", "call_local", "reliable")
+func continue_match(state: Dictionary, owners: Dictionary) -> void:
+	MultiPlayerManager.remember_local_peer()
+	SaveGames.restore(state, owners)
+	var own_place := _get_base(MultiPlayerManager.get_local_peer_id())
+	get_tree().call_group("rts_camera", "move_to_start", own_place)
+	_settle_frames = SETTLE_FRAMES
+	_waiting_for_start = false
+
+
+# Where to show a player their side: the town hall, or else the middle of their army.
+func _get_base(owner_id: int) -> Vector3:
+	for building in buildings_container.get_children():
+		if int(building.owner_id) == owner_id and BuildingCatalog.is_dropoff(str(building.building_type)):
+			return building.global_position
+	var own := units_container.get_children().filter(func(unit): return int(unit.owner_id) == owner_id)
+	return own.reduce(func(sum, unit): return sum + unit.global_position, Vector3.ZERO) / maxi(own.size(), 1)
+
+
+# No ticks until release(): the next scene is still loading.
+func hold() -> void:
+	_held = true
+
+
+func release() -> void:
+	_held = false
+	_settle_frames = SETTLE_FRAMES
+
+
+func is_running() -> bool:
+	return not _held and not (_waiting_for_start and MultiPlayerManager.is_network_active())
+
+
 # Reliable RPCs arrive in order, so every command up to this tick is already here.
 @rpc("authority", "call_remote", "reliable")
 func advance_horizon(tick: int) -> void:
@@ -227,6 +355,11 @@ func _ready():
 # A Timer fires at most once per rendered frame, which tied the tick count to each
 # machine's frame rate; the physics step is fixed, so peers stay on the same tick.
 func _physics_process(_delta: float) -> void:
+	if _held:
+		return
+	if _settle_frames > 0:
+		_settle_frames -= 1
+		return
 	if not MultiPlayerManager.is_network_active():
 		_on_tick()
 		return
@@ -609,6 +742,14 @@ func spawn_building(building_name: String, building_type: String, owner_peer: in
 	return building
 
 
+func spawn_wall(wall_name: String, building_type: String, owner_peer: int, points: PackedVector3Array, as_foundation: bool) -> Node3D:
+	var wall: Node3D = WALL_SCENE.instantiate()
+	wall.name = wall_name
+	buildings_container.add_child(wall)
+	wall.setup_from_points(points, owner_peer, as_foundation, building_type)
+	return wall
+
+
 func _apply_place_wall(cmd: Dictionary) -> void:
 	if buildings_container == null:
 		print("SimulationManager: no buildings_container registered!")
@@ -651,11 +792,7 @@ func _apply_place_wall(cmd: Dictionary) -> void:
 		return
 
 	var building_name := str(cmd.get("building_id", "b_%d" % current_tick))
-	var wall = WALL_SCENE.instantiate()
-	wall.name = building_name
-	buildings_container.add_child(wall)
-	if wall.has_method("setup_from_points"):
-		wall.setup_from_points(points, owner_peer, true, building_type)
+	var wall := spawn_wall(building_name, building_type, owner_peer, points, true)
 	_rebuild_navigation()
 
 	if unit.has_method("assign_build_task"):

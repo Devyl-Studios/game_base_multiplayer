@@ -6,8 +6,9 @@ const UNIT_SCENE := preload("res://src/Units/Unit.tscn")
 # Called when the node enters the scene tree for the first time.
 func _ready() -> void:
 	SimulationManager.register_units_container(self)
-	if MultiPlayerManager.is_network_active():
-		# Every army, the host's included, arrives with SimulationManager.begin_match.
+	if MultiPlayerManager.is_network_active() or not SaveGames.pending.is_empty():
+		# Every army, the host's included, arrives with SimulationManager.begin_match, or
+		# with the saved match.
 		var placeholder := get_node_or_null("Unit")
 		if placeholder != null:
 			remove_child(placeholder)

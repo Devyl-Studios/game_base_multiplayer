@@ -99,6 +99,23 @@ func take(requested: int) -> int:
 	return taken
 
 
+# From a saved match: this much is left, or nothing.
+func load_amount(left: int) -> void:
+	amount = clampi(left, 0, max_amount)
+	var is_felling := ModelPacks.get_entry("resources", kind).has("stump")
+	if amount <= 0:
+		if is_felling:
+			_add_stump()
+		remove_from_group("resource_nodes")
+		get_parent().remove_child(self)
+		queue_free()
+		return
+	if is_felling and float(amount) / max_amount < FELL_BELOW: # came down before it was saved
+		_is_felled = true
+		_show_log(_visual_root.rotation.y)
+	_update_visual_scale()
+
+
 func get_minimap_color() -> Color:
 	return _definition.get("minimap_color", Color.WHITE)
 

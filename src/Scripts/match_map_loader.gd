@@ -70,6 +70,7 @@ func _ready() -> void:
 	SimulationManager.register_match_map(self)
 	GameSettings.apply_to_light($DirectionalLight3D)
 	_apply_selected_map()
+	SaveGames.resume_offline()
 
 
 func _apply_selected_map() -> void:
@@ -206,7 +207,7 @@ func _add_daylight(mount: Node3D) -> void:
 
 # Something to fight while there is no AI opponent. Single-player only for now.
 func _spawn_raider_camp() -> void:
-	if MultiPlayerManager.is_network_active():
+	if MultiPlayerManager.is_network_active() or not SaveGames.pending.is_empty():
 		return
 	SimulationManager.register_player(SimulationManager.HOSTILE_OWNER_ID)
 	for i in RAIDER_CAMP.size():

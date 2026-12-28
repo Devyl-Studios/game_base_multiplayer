@@ -105,6 +105,15 @@ func move_to_start(start: Vector3) -> void:
 	_clamp_height()
 
 
+# For saved matches: the view from above, even while looking through a unit's eyes.
+func get_view() -> Transform3D:
+	return _rts_saved_transform if _fp_mode else global_transform
+
+
+func set_view(view: Transform3D) -> void:
+	global_transform = view
+
+
 func on_unit_died(unit: Node3D) -> void:
 	if _fp_unit == unit:
 		_exit_first_person()
@@ -295,6 +304,8 @@ func _sample_wall_stroke_at_cursor() -> void:
 	_append_wall_stroke_point(result.position)
 
 func _handle_keyboard_pan(delta: float) -> void:
+	if get_viewport().gui_get_focus_owner() is LineEdit: # typing the name of a saved match
+		return
 	# Input vectors: x = right-left, y = back-forward (matches project input map).
 	var input_vector := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var vertical_input := Input.get_axis("move_down", "move_up")

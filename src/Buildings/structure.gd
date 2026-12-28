@@ -51,6 +51,16 @@ func _load_stats() -> void:
 		max_health = float(TechState.modify(owner_id, "wall", "max_health", max_health))
 
 
+# For saved matches; each kind of structure adds what it needs.
+func get_save() -> Dictionary:
+	return {"name": str(name), "owner_id": owner_id, "building_type": building_type, "is_complete": is_complete, "health": health}
+
+
+func load_save(saved: Dictionary) -> void:
+	health = clampf(float(saved["health"]), 1.0, max_health)
+	_refresh_health_bar()
+
+
 # An upgrade finished: raise the maximum without healing damage already taken.
 func refresh_stats() -> void:
 	var ratio := health / max_health

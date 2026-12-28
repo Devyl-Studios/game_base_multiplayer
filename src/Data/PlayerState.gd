@@ -43,6 +43,18 @@ func reset_all() -> void:
 	_deposit_log.clear()
 
 
+func get_save() -> Dictionary:
+	return {"resources": _player_resources.duplicate(true), "deposits": _deposit_log.duplicate(true)}
+
+
+func load_save(saved: Dictionary, owners: Dictionary) -> void:
+	reset_all()
+	_player_resources = SaveGames.with_new_owners(saved["resources"].duplicate(true), owners)
+	_deposit_log = SaveGames.with_new_owners(saved["deposits"].duplicate(true), owners)
+	for peer_id in _player_resources:
+		_initialized_peers[peer_id] = true
+
+
 func ensure_player(peer_id: int) -> void:
 	if _initialized_peers.has(peer_id):
 		return

@@ -34,6 +34,12 @@ func setup_from_points(
 	_start_health()
 
 
+func get_save() -> Dictionary:
+	var saved := super()
+	saved["points"] = points
+	return saved
+
+
 # A longer wall takes longer to knock down, within limits: it falls as one piece.
 func _base_health() -> float:
 	var length := StoneWallMesher.path_length(points)

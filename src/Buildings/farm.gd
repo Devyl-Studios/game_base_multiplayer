@@ -31,6 +31,18 @@ func _load_stats() -> void:
 		amount += max_amount - old_max
 
 
+func get_save() -> Dictionary:
+	var saved := super()
+	saved.merge({"amount": amount, "worker": SimulationManager.get_reference(_get_worker())})
+	return saved
+
+
+func load_save(saved: Dictionary) -> void:
+	super(saved)
+	SaveGames.copy_fields(self, saved, ["amount"])
+	_apply_visuals()
+
+
 func is_depleted() -> bool:
 	return is_dead or not is_complete or amount <= 0
 
