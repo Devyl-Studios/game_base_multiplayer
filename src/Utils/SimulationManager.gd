@@ -405,6 +405,13 @@ func _formation_slot(target: Vector3, offset: Vector3) -> Vector3:
 	return target
 
 
+func _pay(owner_peer: int, cost: Dictionary) -> bool:
+	if PlayerState.spend(owner_peer, cost):
+		return true
+	order_failed.emit(owner_peer, PlayerState.format_missing(owner_peer, cost))
+	return false
+
+
 func _apply_train_unit(cmd: Dictionary) -> void:
 	if buildings_container == null or units_container == null:
 		return
@@ -418,7 +425,7 @@ func _apply_train_unit(cmd: Dictionary) -> void:
 		return
 
 	if not TownState.can_train_unit(owner_peer):
-		print("SimulationManager: population cap reached for peer ", owner_peer)
+		order_failed.emit(owner_peer, TownState.get_population_problem(owner_peer))
 		return
 
 	var unit_type := str(cmd.get("unit_type", ""))
@@ -427,8 +434,7 @@ func _apply_train_unit(cmd: Dictionary) -> void:
 		return
 
 	var civ_id := MultiPlayerManager.get_civilization_for_peer(owner_peer)
-	if not PlayerState.spend(owner_peer, TechState.get_unit_cost(owner_peer, civ_id, unit_type)):
-		print("SimulationManager: peer ", owner_peer, " cannot afford ", unit_type)
+	if not _pay(owner_peer, TechState.get_unit_cost(owner_peer, civ_id, unit_type)):
 		return
 
 	var spawn_pos := _find_spawn_position_near_building(building)
@@ -448,7 +454,11 @@ func _apply_research(cmd: Dictionary) -> void:
 		return
 	if str(building.building_type) != str(tech["building"]) or building.research_id != "":
 		return
-	if TechState.get_problem(owner_peer, tech_id) != "" or not PlayerState.spend(owner_peer, tech["cost"]):
+	var problem := TechState.get_problem(owner_peer, tech_id)
+	if problem != "":
+		order_failed.emit(owner_peer, problem)
+		return
+	if not _pay(owner_peer, tech["cost"]):
 		return
 	building.start_research(tech_id)
 
@@ -565,17 +575,16 @@ func _apply_place_foundation(cmd: Dictionary) -> void:
 
 	var owner_peer := int(unit.owner_id) if int(unit.owner_id) != 0 else unit.get_multiplayer_authority()
 	if not BuildingCatalog.can_player_place(building_type, owner_peer):
-		print("SimulationManager: cannot place ", building_type, " for peer ", owner_peer)
+		order_failed.emit(owner_peer, BuildingCatalog.get_place_problem(building_type, owner_peer))
 		return
 
 	var target: Vector3 = cmd.get("target", Vector3.ZERO)
 	var problem := get_placement_problem(building_type, target)
 	if problem != "":
-		print("SimulationManager: cannot place ", building_type, ": ", problem)
+		order_failed.emit(owner_peer, problem.left(1).to_upper() + problem.substr(1))
 		return
 
-	if not PlayerState.spend(owner_peer, BuildingCatalog.get_cost(building_type)):
-		print("SimulationManager: peer ", owner_peer, " cannot afford ", building_type)
+	if not _pay(owner_peer, BuildingCatalog.get_cost(building_type)):
 		return
 
 	var building_name := str(cmd.get("building_id", "b_%d" % current_tick))
@@ -629,17 +638,16 @@ func _apply_place_wall(cmd: Dictionary) -> void:
 
 	var owner_peer := int(unit.owner_id) if int(unit.owner_id) != 0 else unit.get_multiplayer_authority()
 	if not BuildingCatalog.can_player_place(building_type, owner_peer):
-		print("SimulationManager: cannot place ", building_type, " for peer ", owner_peer)
+		order_failed.emit(owner_peer, BuildingCatalog.get_place_problem(building_type, owner_peer))
 		return
 
 	var points := StoneWallMesher.normalize_points(cmd.get("points", []))
 	if points.size() < 2 or StoneWallMesher.path_length(points) < StoneWallMesher.MIN_PATH_LENGTH:
-		print("SimulationManager: wall path too short")
+		order_failed.emit(owner_peer, "Wall too short")
 		return
 
 	var wall_cost := BuildingCatalog.get_wall_cost(building_type, StoneWallMesher.path_length(points))
-	if not PlayerState.spend(owner_peer, wall_cost):
-		print("SimulationManager: peer ", owner_peer, " cannot afford wall ", wall_cost)
+	if not _pay(owner_peer, wall_cost):
 		return
 
 	var building_name := str(cmd.get("building_id", "b_%d" % current_tick))
