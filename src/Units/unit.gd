@@ -376,6 +376,8 @@ func _begin_return_to_dropoff() -> void:
 	_dropoff_target = SimulationManager.find_nearest_dropoff(_get_unit_owner_peer(), global_position)
 	if _dropoff_target == null:
 		# No town hall yet (or it is still a foundation): hold position and retry.
+		if _gather_state != GatherState.WAITING_FOR_DROPOFF:
+			SimulationManager.order_failed.emit(owner_id, "No Town Hall to bring the %s to" % _carry_type)
 		_gather_state = GatherState.WAITING_FOR_DROPOFF
 		_dropoff_wait = 0.0
 		_stop_moving()
@@ -427,6 +429,7 @@ func _update_gather(tick_delta: float) -> void:
 				_stop_moving()
 			elif not is_moving():
 				_clear_gather_task() # path ended too far away: the node is unreachable
+				SimulationManager.order_failed.emit(owner_id, "Villagers cannot get there")
 
 		GatherState.HARVESTING:
 			if not _is_harvestable(_gather_node):
