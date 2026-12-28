@@ -29,7 +29,7 @@ func _process(_delta: float) -> bool:
 	if frame < 60:
 		return false
 	loader = current_scene
-	if sim == null or sim.get("resources_container") == null or not sim.has_method("server_receive_command"):
+	if frame == 60 and (sim == null or sim.get("resources_container") == null or not sim.has_method("server_receive_command")):
 		print("FAILED: the match scene did not load, see script errors above")
 		quit(1)
 		return true
@@ -695,5 +695,57 @@ func _case_counters(t: int) -> bool:
 			for i in COUNTS[notes.fight][side]:
 				unit("f%d_%s%d" % [notes.fight, "ab"[side], i]).assign_attack_task(unit("f%d_%s%d" % [notes.fight, "ba"[side], i % COUNTS[notes.fight][1 - side]]))
 	return false
+
+
+# User model packs: used where they work, ignored where they do not, never outside their folder.
+func _case_packs(t: int) -> bool:
+	if t > 0: return false
+	var packs = root.get_node("ModelPacks")
+	write_test_pack("good", {
+		"name": "Test Pack", "author": "Tester",
+		"units": {"infantry": {"model": "soldier.glb", "scale": 1.0, "clips": {"idle": "Idle", "run": "Running_B"}}},
+		"buildings": {"house": {"model": "soldier.glb"}, "town_hall": {"model": "missing.glb"}, "stable": "nonsense"},
+		"resources": {"tree": {"models": ["../../secret.glb"]}, "gold_vein": {"models": ["res://src/assets/low_poly/units/horse.glb"]}},
+	})
+	DirAccess.make_dir_recursive_absolute("user://model_packs/broken")
+	FileAccess.open("user://model_packs/broken/pack.json", FileAccess.WRITE).store_string("{ oops")
+	var listed := {}
+	for pack in packs.get_packs(): listed[pack.id] = pack
+	check("packs listed", listed.has("low_poly") and listed.has("good") and listed["good"].name == "Test Pack", listed.keys())
+	check("built-in pack is fine", listed["low_poly"].problem == "")
+	check("broken pack explained", listed["broken"].problem.contains("line 1"), listed["broken"].problem)
+	check("bad entry explained", listed["good"].problem != "", listed["good"].problem)
+
+	var size_before: Vector3 = place("house", 1, ground(6, 6)).collision_shape.shape.size
+	packs.use_pack("good")
+	check("own model used", packs.get_entry("units", "infantry").get("model") == "soldier.glb")
+	for wanted in [["buildings", "town_hall"], ["buildings", "stable"], ["resources", "tree"], ["resources", "gold_vein"], ["units", "archer"]]:
+		check("built-in %s instead" % wanted[1], packs.get_entry(wanted[0], wanted[1]) == packs.BUILT_IN.PACK[wanted[0]][wanted[1]])
+	sim.spawn_local_unit("s", 1, "infantry", "iron_kingdom", ground(2, 2))
+	check("animations mapped", unit("s").model.current_clip() == "Idle")
+	unit("s").model.show_activity("attack") # not in the pack: must not complain
+	unit("s").model.show_activity("run", 5.0)
+	check("run clip mapped", unit("s").model.current_clip() == "Running_B")
+	check("rules do not depend on the pack", place("house", 1, ground(12, 6)).collision_shape.shape.size == size_before)
+	packs.use_pack("broken")
+	check("broken pack falls back", packs.get_entry("units", "infantry") == packs.BUILT_IN.PACK["units"]["infantry"])
+	packs.use_pack("low_poly")
+	return true
+
+
+func write_test_pack(id: String, definition: Dictionary) -> void:
+	var dir := "user://model_packs/" + id
+	DirAccess.make_dir_recursive_absolute(dir)
+	FileAccess.open(dir + "/soldier.glb", FileAccess.WRITE).store_buffer(FileAccess.get_file_as_bytes("res://src/assets/characters/Barbarian.glb"))
+	FileAccess.open(dir + "/pack.json", FileAccess.WRITE).store_string(JSON.stringify(definition))
+
+
+func _key(code: int) -> void:
+	for pressed in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.pressed = pressed
+		Input.parse_input_event(event)
+	Input.flush_buffered_events()
 
 
