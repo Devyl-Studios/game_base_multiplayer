@@ -227,18 +227,23 @@ func is_dropoff(building_id: String) -> bool:
 
 # Whether this player may place this building type right now.
 func can_player_place(building_id: String, owner_id: int) -> bool:
+	return get_place_problem(building_id, owner_id) == ""
+
+
+# What this player still needs before placing it (price aside), or "".
+func get_place_problem(building_id: String, owner_id: int) -> String:
 	var def := get_building(building_id)
 	if def.is_empty():
-		return false
-
+		return "Not available"
+	if str(def.get("role", "")) == ROLE_TOWN_HALL:
+		return "You already have one" if TownState.player_has_town_hall(owner_id) else ""
+	if bool(def.get("requires_town_hall", false)) and not TownState.player_has_completed_town_hall(owner_id):
+		return "Needs a finished Town Hall"
 	if TechState.get_age(owner_id) < int(def.get("age", 0)):
-		return false
-	var role := str(def.get("role", ""))
-	if role == ROLE_TOWN_HALL:
-		return not TownState.player_has_town_hall(owner_id)
-	if bool(def.get("requires_town_hall", false)):
-		return TownState.player_has_completed_town_hall(owner_id)
-	return true
+		return "Needs %s" % TechCatalog.AGE_NAMES[def["age"]]
+	if def.has("needs") and TownState.count_completed_buildings(owner_id, def["needs"]) == 0:
+		return "Needs a %s" % str(def["needs"]).capitalize()
+	return ""
 
 
 func get_trainable_units(building_id: String) -> Array:
