@@ -23,11 +23,13 @@ var resources_container: Node3D = null
 
 const BUILDING_SCENE := preload("res://src/Buildings/Building.tscn")
 const FARM_SCENE := preload("res://src/Buildings/Farm.tscn")
+const PROJECTILE_SCRIPT := preload("res://src/Units/projectile.gd")
 const WALL_SCENE := preload("res://src/Buildings/WallPath.tscn")
 const UNIT_SCENE := preload("res://src/Units/Unit.tscn")
 const SPAWN_CLEARANCE := 1.2 # metres between a building's edge and the first ring of new units
 const SPAWN_SLOT_SPACING := 1.6
 const FORMATION_SPACING := 1.37 # distance between neighbours, relative to the room they take up
+const ARROW_SPEED := 18.0 # metres per second
 const FORMATION_WIDTH_RATIO := 1.8 # above 1 makes ranks wider than they are deep
 const COMMAND_DELAY := 5 # ticks between the host receiving a command and it taking effect
 # A client this many confirmed ticks behind runs extra ones per frame until it has caught up.
@@ -48,6 +50,7 @@ var _waiting_for_start := false # networked match: still loading somewhere
 var _loaded_peers: Dictionary = {} # host only: peer_id -> true
 var _players: Array[int] = [] # owners still competing in this match
 var match_over := false
+var _arrows: Array[Dictionary] = [] # in flight: { ticks, target, attacker, damage }
 var _horizon := -1 # client only: last tick the host has confirmed
 
 func register_units_container(node: Node3D):
@@ -166,6 +169,7 @@ func reset_match(server_tick: int) -> void:
 	command_buffer.clear()
 	_next_building_serial = 1
 	_next_unit_serial = 2
+	_arrows.clear()
 	_waiting_for_start = true
 	_loaded_peers.clear()
 	_horizon = -1
@@ -254,8 +258,36 @@ func execute_tick(tick_id: int):
 		apply_command(cmd)
 	get_tree().call_group("units", "deterministic_update", tick_rate)
 	get_tree().call_group("buildings", "deterministic_update", tick_rate)
+	_update_arrows()
 	if tick_id % MATCH_CHECK_TICKS == 0:
 		_check_match_over()
+
+
+# An arrow always follows its target; walls and hills are checked before it is loosed. Only
+# the countdown matters here, the node flying through the air is for show.
+func shoot_arrow(attacker: Node3D, target: Node3D, aim: Vector3, damage: float) -> void:
+	var seconds := attacker.global_position.distance_to(aim) / ARROW_SPEED
+	_arrows.append({"ticks": maxi(1, int(round(seconds / tick_rate))), "target": target, "attacker": attacker, "damage": damage})
+	var arrow: Node3D = PROJECTILE_SCRIPT.new()
+	units_container.get_parent().add_child(arrow)
+	arrow.launch(attacker.global_position + Vector3.UP * 1.3 - attacker.global_basis.z * 0.5, target, aim, seconds)
+
+
+func _update_arrows() -> void:
+	if _arrows.is_empty():
+		return
+	var landed := _arrows.filter(func(arrow):
+		arrow["ticks"] -= 1
+		return arrow["ticks"] <= 0)
+	_arrows = _arrows.filter(func(arrow): return arrow["ticks"] > 0)
+	for arrow in landed:
+		# Dead units are freed on wall-clock time, so treat dead and freed alike.
+		if not is_instance_valid(arrow["target"]) or arrow["target"].is_dead:
+			continue
+		var attacker = arrow["attacker"]
+		if not is_instance_valid(attacker) or attacker.is_dead:
+			attacker = null
+		arrow["target"].take_hit(arrow["damage"], attacker, true)
 
 
 func apply_command(cmd: Dictionary):
