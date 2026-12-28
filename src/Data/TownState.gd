@@ -25,6 +25,13 @@ func can_train_unit(owner_id: int) -> bool:
 	return get_population_used(owner_id) < get_population_cap(owner_id)
 
 
+# Why this player cannot add one more unit (price aside), or "".
+func get_population_problem(owner_id: int) -> String:
+	if can_train_unit(owner_id):
+		return ""
+	return "Not enough houses (%d / %d people)" % [get_population_used(owner_id), get_population_cap(owner_id)]
+
+
 # Out of the match: nobody left, and no finished building that could train anyone.
 func is_eliminated(owner_id: int) -> bool:
 	if get_population_used(owner_id) > 0:
