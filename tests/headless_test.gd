@@ -2,7 +2,8 @@ extends SceneTree
 
 # Headless gameplay checks. Run one case at a time:
 #   godot --headless --path . --fixed-fps 60 -s tests/headless_test.gd -- <case> [map_id]
-# Cases: pathing, combat, wall, corners, slope, economy, group, input, starts, siege, defeat, upgrades. Exit code 1 means a check failed.
+# Cases: pathing, combat, wall, corners, slope, economy, group, input, starts, siege, defeat, upgrades,
+# farm, archer, counters, packs, menus. Exit code 1 means a check failed.
 
 var case := "pathing"
 var map_id := "bumpy_hills"
@@ -749,3 +750,85 @@ func _key(code: int) -> void:
 	Input.flush_buffered_events()
 
 
+# Escape menu, pop-ups for orders that fail, and no rings.
+func _case_menus(t: int) -> bool:
+	var hud = loader.get_node_or_null("PlayerHud")
+	var cam = loader.get_node_or_null("Camera3D")
+	var press := func(container, label) -> String: # what pops up when this button is clicked
+		for panel in hud._notices._seconds_left.keys(): hud._notices._remove(panel)
+		for button in container.get_children():
+			if button.text.begins_with(label) and not button.is_queued_for_deletion():
+				button.pressed.emit()
+				return "; ".join(hud._notices.get_texts())
+		return "no such button"
+	var nobody: Array[CharacterBody3D] = []
+	match t:
+		0:
+			cam.enable_edge_scroll = false
+			for r in 3: unit("raider_%d" % r).apply_damage(999.0)
+			var v := unit("1_villager")
+			check("no rings, no bar until selected", v.model.find_children("*", "MeshInstance3D", true, false).all(func(m): return not m.mesh is TorusMesh) and not v.model._health_bar.visible)
+			cam._select([v] as Array[CharacterBody3D])
+			check("selected shows the health bar", v.model._health_bar.visible)
+			check("nothing pops up unasked", hud._notices.get_texts().is_empty())
+			check("house needs a town hall", press.call(hud.build_buttons, "House") == "Needs a finished Town Hall")
+			_key(KEY_ESCAPE)
+		3:
+			check("escape opens the menu and pauses", hud.has_node("PauseMenu") and paused)
+			notes["tick"] = sim.current_tick
+		20:
+			check("match stands still", sim.current_tick == notes.tick)
+			hud.get_node("PauseMenu")._open_settings()
+			_key(KEY_ESCAPE)
+		23:
+			check("escape in settings returns to the menu", hud.has_node("PauseMenu") and hud.get_node("PauseMenu")._panel.visible)
+			_key(KEY_ESCAPE)
+		26:
+			check("escape resumes", not hud.has_node("PauseMenu") and not paused)
+			place("town_hall", 1, ground(8, -8)).name = "hall"
+			state.spend(1, {"food": 180})
+			cam._select(nobody, sim.buildings_container.get_node("hall"))
+			var said: String = press.call(hud.train_buttons, "Iron Kingdom Villager")
+			check("no food for a villager", said == "Not enough food (30 more)", said)
+			said = press.call(hud._research_buttons, "Feudal Age")
+			check("age needs a barracks", said == "Needs a Barracks", said)
+			place("barracks", 1, ground(14, -2)).name = "barracks"
+			said = press.call(hud._research_buttons, "Feudal Age")
+			check("then food", said == "Not enough food (180 more)", said)
+			for i in 3: sim.spawn_local_unit("p%d" % i, 1, "villager", "iron_kingdom", ground(i * 2, 6))
+			state.add_resource(1, "food", 5000)
+			said = press.call(hud.train_buttons, "Iron Kingdom Villager")
+			check("not enough houses", said == "Not enough houses (5 / 5 people)", said)
+			said = press.call(hud._research_buttons, "Loom")
+			check("working buttons say nothing", said == "", said)
+		33:
+			check("and do their job", sim.buildings_container.get_node("hall").research_id == "loom")
+			cam._select([unit("1_villager")] as Array[CharacterBody3D])
+			var said: String = press.call(hud.build_buttons, "Blacksmith")
+			check("locked building names the age", said == "Needs Feudal Age", said)
+			cam._handle_foundation_placement(Vector2.ZERO)
+			press.call(hud.build_buttons, "House")
+			check("house can be placed", cam._placing_building_id == "house")
+			cam._handle_foundation_placement(cam.unproject_position(sim.buildings_container.get_node("hall").global_position))
+			check("blocked spot explained, still placing", hud._notices.get_texts() == ["Overlaps a building"] and cam._placing_building_id == "house", hud._notices.get_texts())
+			_key(KEY_ESCAPE)
+			state.spend(1, {"wood": state.get_resource(1, "wood")})
+			send({"type": "PLACE_FOUNDATION", "unit_id": "1_villager", "building_type": "house", "target": ground(-8, -8)})
+			send({"type": "TRAIN_UNIT", "building_id": "hall", "unit_type": "villager", "owner_id": 1})
+		45:
+			check("escape cancels placing first", cam._placing_building_id == "" and not hud.has_node("PauseMenu"))
+			check("orders refused later are explained too", "Not enough wood (30 more)" in hud._notices.get_texts() and "Not enough houses (5 / 5 people)" in hud._notices.get_texts(), hud._notices.get_texts())
+			sim.order_failed.emit(-1, "enemy business")
+			for i in 5: hud.notify("Not enough wood (30 more)")
+			check("no copies, nothing about the enemy", hud._notices.get_texts().count("Not enough wood (30 more)") == 1 and not "enemy business" in hud._notices.get_texts())
+			root.get_node("ModelPacks").refresh_match()
+		240:
+			check("messages fade away", hud._notices.get_texts().is_empty())
+			_key(KEY_ESCAPE)
+		243:
+			hud.get_node("PauseMenu")._leave()
+			return false
+		248:
+			check("main menu, not left paused", current_scene.scene_file_path == "res://src/Menu1_Main.tscn" and not paused)
+			return true
+	return false
