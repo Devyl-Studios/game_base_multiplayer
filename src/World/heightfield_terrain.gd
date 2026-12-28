@@ -1,6 +1,6 @@
 extends StaticBody3D
 
-# Low-poly bumpy ground. One height grid drives the mesh, the collision and the
+# Bumpy ground. One height grid drives the mesh, the collision and the
 # navigation bake, so what you see, what units stand on and where they path all agree.
 #
 # Layout is symmetric through the origin (fair for two players):
@@ -26,10 +26,7 @@ const RIDGE_HEIGHT := 5.5
 const PASS_X := 9.0
 const PASS_HALF_WIDTH := 4.0
 
-const GRASS_LOW := Color(0.33, 0.5, 0.24)
-const GRASS_HIGH := Color(0.55, 0.62, 0.32)
-const ROCK := Color(0.45, 0.42, 0.4)
-
+var material: Material = null # set before adding it to the scene
 var _heights := PackedFloat32Array()
 var _noise := FastNoiseLite.new()
 
@@ -59,7 +56,9 @@ func _ready() -> void:
 	add_child(collider)
 
 	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.mesh = _build_mesh(faces)
+	mesh_instance.name = "Surface"
+	mesh_instance.mesh = _build_mesh()
+	mesh_instance.material_override = material
 	add_child(mesh_instance)
 
 
@@ -117,32 +116,28 @@ func _features(p: Vector2) -> float:
 	return hill + RIDGE_HEIGHT * across * along * gap
 
 
-# Unshared vertices with face normals give the faceted low-poly look.
-func _build_mesh(faces: PackedVector3Array) -> ArrayMesh:
+# The same triangles as get_faces(), with shared corners so that light rolls over the bumps.
+func _build_mesh() -> ArrayMesh:
+	var points := PackedVector3Array()
 	var normals := PackedVector3Array()
-	var colors := PackedColorArray()
-	normals.resize(faces.size())
-	colors.resize(faces.size())
-	for i in range(0, faces.size(), 3):
-		var n := (faces[i + 2] - faces[i]).cross(faces[i + 1] - faces[i]).normalized()
-		var mid_y := (faces[i].y + faces[i + 1].y + faces[i + 2].y) / 3.0
-		var color := GRASS_LOW.lerp(GRASS_HIGH, clampf((mid_y + 0.5) / 5.0, 0.0, 1.0))
-		# Rock marks ground too steep to walk on (nav limit is 40 degrees).
-		color = color.lerp(ROCK, 1.0 - smoothstep(0.766, 0.8, n.y))
-		for k in range(3):
-			normals[i + k] = n
-			colors[i + k] = color
+	var indices := PackedInt32Array()
+	for iz in range(CELLS + 1):
+		for ix in range(CELLS + 1):
+			points.append(_vertex(ix, iz))
+			var across := _grid(mini(ix + 1, CELLS), iz) - _grid(maxi(ix - 1, 0), iz)
+			var along := _grid(ix, mini(iz + 1, CELLS)) - _grid(ix, maxi(iz - 1, 0))
+			normals.append(Vector3(-across, 2.0 * CELL, -along).normalized())
+	for iz in range(CELLS):
+		for ix in range(CELLS):
+			var first := iz * (CELLS + 1) + ix
+			var below := first + CELLS + 1
+			indices.append_array([first, first + 1, below + 1, first, below + 1, below])
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = faces
+	arrays[Mesh.ARRAY_VERTEX] = points
 	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = indices
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = 1.0
-	mesh.surface_set_material(0, mat)
 	return mesh
