@@ -6,12 +6,14 @@ extends Node
 const DEFAULT_CIV_ID := "iron_kingdom"
 const UNIT_VILLAGER := "villager"
 const UNIT_INFANTRY := "infantry"
+const UNIT_ARCHER := "archer"
 const UNIT_RAIDER := "raider" # hostile camp unit, not trainable
 
 # Training price per unit type (shared by all civs for now).
 const UNIT_COSTS := {
 	UNIT_VILLAGER: {"food": 50},
 	UNIT_INFANTRY: {"food": 60, "gold": 20},
+	UNIT_ARCHER: {"wood": 25, "gold": 30},
 }
 
 # What sets a kind of unit apart, whatever its civilization. For the same price, infantry beats
@@ -24,6 +26,7 @@ const DEFAULT_TRAITS := {
 }
 const UNIT_TRAITS := {
 	UNIT_VILLAGER: {"rank": 2},
+	UNIT_ARCHER: {"ranged": true, "bonus": {UNIT_INFANTRY: 5.0}, "attack_interval": 1.6, "rank": 1},
 }
 
 # id -> definition dictionary
@@ -151,6 +154,8 @@ func _get_base_stats(civ_id: String, unit_type: String) -> Dictionary:
 		}
 	if unit_type == UNIT_INFANTRY:
 		return _infantry_stats(civ_id, civ_name, accent)
+	if unit_type == UNIT_ARCHER:
+		return _archer_stats(civ_id, accent)
 	return _villager_stats(civ_id, civ_name, accent)
 
 
@@ -242,3 +247,24 @@ func _infantry_stats(civ_id: String, civ_name: String, accent: Color) -> Diction
 				"move_speed": 4.5,
 				"accent": accent,
 			}
+
+
+# Same leanings as the infantry: Sunward quicker and frailer, Verdant slower and tougher.
+func _archer_stats(civ_id: String, accent: Color) -> Dictionary:
+	var stats := {
+		"unit_display_name": "Archer",
+		"unit_class": "Archer",
+		"max_health": 35.0,
+		"attack_damage": 5.0,
+		"armor": 0.0,
+		"pierce_armor": 0.0,
+		"attack_range": 7.0,
+		"move_speed": 5.0,
+		"accent": accent,
+	}
+	match civ_id:
+		"sunward_clans":
+			stats.merge({"max_health": 32.0, "move_speed": 5.4}, true)
+		"verdant_concord":
+			stats.merge({"max_health": 40.0, "move_speed": 4.5}, true)
+	return stats
